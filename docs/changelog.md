@@ -2,6 +2,16 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-11-28 — Local deployment running; demo data removed
+
+- **First local deployment on Docker Desktop succeeded:** every service healthy and `/api/ready` all green (database, migrations, Redis, local storage) at `http://localhost:8080`.
+- **Seeded demo data cleared (requested).**
+  - The local `.env` now has `SEED_DEMO=false`, an empty `SEED_PASSWORD` and `SIGNUP_MODE=open`, so the first real account can be created through `/#signup`.
+  - `deploy-local.command` (untracked helper) now defaults to an empty database and opens the sign-up page.
+  - New untracked helper `reset-data.command`: asks you to type `CLEAR`, then stops the stack, deletes `data/postgres`, `data/media` and `data/backups`, and restarts with an empty database.
+- **Production defaults** stay at `SEED_DEMO=false` (`.env.example`). The demo seed (`server/scripts/seed.ts`) is only for development and tests.
+- **Not changed:** the SPA's original offline seed (`src/data/seed.js`). It is shown only in local-only mode, when no API is configured or reachable.
+
 ## 2026-11-28 — Integration into the codebase, local deployment fixes, docs
 
 - **Integrated into the repo** on branch `feat/enterprise-backend`: `server/`, compose and deploy files, docs, and the SPA patches (applied with `scripts/patch-frontend.mjs`; all 17 edits matched).
