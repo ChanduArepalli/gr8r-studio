@@ -49,5 +49,5 @@ function lucideSubset() {
 
 export default defineConfig({
   plugins: [lucideSubset()],
-  server: { port: 5173 },
+  server: { proxy: { '/api': { target: 'http://localhost:3000', changeOrigin: false } } /* gr8r:api */, port: 5173 },
 });

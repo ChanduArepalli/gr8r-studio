@@ -10,11 +10,65 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t gr8r-studio:ci .
+
+  api: # gr8r:api
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: gr8r
+          POSTGRES_PASSWORD: gr8r
+          POSTGRES_DB: gr8r
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U gr8r" --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+    env:
+      DATABASE_URL: postgres://gr8r:gr8r@localhost:5432/gr8r
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: ci-secret-ci-secret-ci-secret-ci-secret-0123456789
+      ENCRYPTION_KEY: q1mY0n0b3xQ0sRrJ3xJ0J2l5gS8tq4yF8o1qv0ZQk1Y=
+      APP_URL: http://localhost:3000
+      SIGNUP_MODE: open
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          node-version: 24
           cache: npm
+          cache-dependency-path: server/package-lock.json
       - run: npm ci
-      - run: npm run lint
-      - run: npm run format:check
+      - run: npm run typecheck
       - run: npm run build
+      - run: npm run db:migrate && npm run db:seed
+      - run: (npm start &) && npx wait-on -t 60000 http://localhost:3000/api/health
+      - run: npm run test:smoke
+      - run: npx tsx scripts/seed.ts --force && redis-cli -h localhost FLUSHALL || true
+      - run: npm run test:enterprise
+
+  stack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t gr8r-studio-api:ci server
+      - run: docker build -t gr8r-studio-web:ci .
+      - run: cp .env.example .env && sed -i 's/=change-me/=ci-value-ci-value-ci-value-ci-value-0123/' .env && docker compose config -q

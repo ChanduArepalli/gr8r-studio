@@ -10,15 +10,15 @@ UI framework and no runtime dependency.
 
 ## Getting started
 
-Requires Node.js 18 or newer (`.nvmrc` pins 22).
+Requires [Bun](https://bun.sh) 1.3 or newer. Bun is the package manager and runs Vite.
 
 ```bash
-npm install
-npm run dev       # http://localhost:5173 with hot reload
-npm run build     # production build in dist/
-npm run preview   # serve the production build locally
-npm run lint      # ESLint
-npm run format    # Prettier
+bun install
+bun run dev       # http://localhost:5173 with hot reload
+bun run build     # production build in dist/
+bun run preview   # serve the production build locally
+bun run lint      # ESLint
+bun run format    # Prettier
 ```
 
 ## Project structure
@@ -28,7 +28,10 @@ index.html              HTML entry; loads src/main.js
 public/favicon.svg      brand mark
 vite.config.js          Vite config, including the Lucide icon-subset plugin
 eslint.config.js        lint rules (ESLint flat config); formatting by Prettier (.prettierrc.json)
-.github/workflows/      CI: lint, format check, build
+.github/workflows/      CI: lint, format check, build, Docker image build
+Dockerfile              Bun build stage + unprivileged nginx runtime on port 8080
+docker/nginx.conf       static serving, caching, gzip, /healthz
+compose.yaml            local/production container; host port from .env (PORT)
 docs/preview.png        README screenshot
 src/
   main.js               entry: imports styles and modules, then boots the app
@@ -74,9 +77,58 @@ Dependencies point downward:
 
 ## Continuous integration
 
-Every push and pull request runs lint, the format check and a production build
-(`.github/workflows/ci.yml`).
+Every push and pull request runs lint, the format check, a production build and a Docker image
+build (`.github/workflows/ci.yml`).
 
 ## Deploy
 
-`vercel.json` builds with Vite and serves `dist/`.
+### Docker
+
+The image builds the app with Bun and serves `dist/` from an unprivileged nginx on port 8080
+(health check at `/healthz`, long-lived caching for hashed assets).
+
+```bash
+cp .env.example .env          # optional: change PORT, the host port
+docker compose up -d --build  # http://localhost:8080
+```
+
+Or without Compose:
+
+```bash
+docker build -t gr8r-studio .
+docker run -d -p 8080:8080 gr8r-studio
+```
+
+The app is fully static and reads no environment variables at runtime. If build-time settings
+are added later, name them `VITE_*`, declare a matching `ARG` in the Dockerfile's build stage
+and pass values with `--build-arg` (they are baked into the bundle, so never use them for
+secrets).
+
+### Vercel
+
+`vercel.json` installs and builds with Bun and serves `dist/`.
+
+<!-- gr8r:api -->
+
+## Full stack: Next.js 16 API + PostgreSQL 19 on Docker
+
+The app persists to a **Next.js 16** API (`server/`) on **PostgreSQL 19**. Enterprise features:
+
+- SSO (OIDC + SAML) and SCIM provisioning
+- TOTP 2FA
+- real-time updates
+- audit log, GDPR exports and retention policies
+- an admin console at `/admin`
+
+```bash
+cp .env.example .env          # domain + secrets — see DEPLOY.md
+docker compose up -d --build  # caddy (HTTPS) → web + api × N, worker, postgres 19, redis, nightly backups
+```
+
+**[DEPLOY.md](DEPLOY.md)** is the production runbook: VM setup, local VM-folder vs S3 media, scaling, upgrades, backups, SSO/SCIM setup and monitoring. To try it locally with demo data, set `DOMAIN=localhost`, `APP_URL=https://localhost`, `SEED_DEMO=true` and `SEED_PASSWORD=gr8r-demo-2026!`, then sign in as **hello@gr8rstudio.com**.
+
+**Development:** run `docker compose -f compose.yaml -f compose.dev.yaml up -d db redis`, then `cd server && npm i && npm run db:migrate && npm run db:seed && npm run dev`, and `bun run dev` in the repo root. Vite proxies `/api` to port 3000.
+
+**Offline demo:** `VITE_API=off bun run dev` runs the original local-only mode on seed data and localStorage. The app also falls back to it automatically when no API is reachable.
+
+See [server/README.md](server/README.md) for the architecture, the permission rules and the REST endpoints.

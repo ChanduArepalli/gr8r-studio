@@ -4,6 +4,9 @@ import { PCOLORS, TEAMS_SEED } from './constants.js';
 import { seed } from '../data/seed.js';
 
 export const STORE_KEY = 'gr8r.v2';
+/* gr8r:api */
+/* Set by core/sync.js and actions/server.js when the app runs against the API. */
+export const hooks = { afterSave: null, upload: null };
 export const DEFAULT_PREFS = {
   theme: 'system',
   accent: 'indigo',
@@ -24,7 +27,7 @@ export function load() {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const j = JSON.parse(raw);
-      if (j && j.data && j.data.tasks) return j;
+      if (j && ((j.data && j.data.tasks) || j.server)) return j;
     }
   } catch {
     /* storage blocked or corrupt: start from seed data */
@@ -87,11 +90,17 @@ export function save() {
   clearTimeout(_saveT);
   _saveT = setTimeout(() => {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ data: S.data, prefs: S.prefs, views: S.views, collapsed: S.ui.collapsed }));
+      // with the API on, workspace data lives in Postgres; only UI preferences stay in the browser
+      const server = S.ui.mode === 'server';
+      localStorage.setItem(
+        STORE_KEY,
+        JSON.stringify({ data: server ? undefined : S.data, server: server || undefined, prefs: S.prefs, views: S.views, collapsed: S.ui.collapsed }),
+      );
     } catch {
       /* storage full or blocked: keep working in memory */
     }
   }, 150);
+  hooks.afterSave?.();
 }
 
 /* ---------- lookups ---------- */

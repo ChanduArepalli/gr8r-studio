@@ -1,0 +1,9 @@
+node_modules
+.next
+uploads
+.env
+.env.local
+*.tsbuildinfo
+next-env.d.ts
+dist-scripts
+dump.rdb

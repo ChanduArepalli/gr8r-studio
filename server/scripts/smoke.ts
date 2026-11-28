@@ -1,0 +1,254 @@
+/**
+ * End-to-end smoke test against a running API seeded with scripts/seed.ts.
+ *   API_URL=http://localhost:3000 tsx scripts/smoke.ts
+ * Exits non-zero on the first failed expectation.
+ */
+const API = (process.env.API_URL ?? "http://localhost:3000").replace(/\/$/, "");
+const PW = process.env.SEED_PASSWORD ?? "gr8r-demo-2026!";
+let passed = 0;
+
+class Client {
+  cookie = "";
+  ws: string | null = null;
+  constructor(public label: string) {}
+  async req(method: string, path: string, body?: unknown, extra: RequestInit = {}) {
+    const headers: Record<string, string> = { ...(extra.headers as Record<string, string>) };
+    if (this.cookie) headers.cookie = this.cookie;
+    if (this.ws) headers["x-workspace-id"] = this.ws;
+    let payload = extra.body;
+    if (body !== undefined) {
+      headers["content-type"] = "application/json";
+      payload = JSON.stringify(body);
+    }
+    const res = await fetch(API + path, { method, headers, body: payload as BodyInit });
+    const set = res.headers.get("set-cookie");
+    if (set) this.cookie = set.split(";")[0];
+    const text = await res.text();
+    let data: any = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    return { status: res.status, data };
+  }
+  get = (p: string) => this.req("GET", p);
+  post = (p: string, b?: unknown) => this.req("POST", p, b ?? {});
+  patch = (p: string, b: unknown) => this.req("PATCH", p, b);
+  del = (p: string) => this.req("DELETE", p);
+  sync = (ops: unknown[]) => this.post("/api/state/sync", { ops });
+}
+
+function ok(cond: unknown, msg: string, detail?: unknown): asserts cond {
+  if (!cond) {
+    console.error(`✗ ${msg}`, detail !== undefined ? JSON.stringify(detail, null, 2).slice(0, 1500) : "");
+    process.exit(1);
+  }
+  passed++;
+  console.log(`✓ ${msg}`);
+}
+const expectStatus = (r: { status: number; data: unknown }, s: number, msg: string) => ok(r.status === s, `${msg} (${s})`, r);
+
+async function login(email: string, label: string) {
+  const c = new Client(label);
+  const r = await c.post("/api/auth/login", { email, password: PW });
+  expectStatus(r, 200, `${label} signs in`);
+  return c;
+}
+
+const uniq = Date.now().toString(36);
+
+async function main() {
+  // ---------------------------------------------------------------- health + auth
+  const anon = new Client("anon");
+  expectStatus(await anon.get("/api/health"), 200, "health");
+  expectStatus(await anon.get("/api/state"), 401, "state requires auth");
+  expectStatus(await anon.post("/api/auth/login", { email: "hello@gr8rstudio.com", password: "wrong-password-1" }), 401, "wrong password rejected");
+  expectStatus(await anon.post("/api/auth/login", { email: "nobody@example.com", password: "whatever-123" }), 401, "unknown user rejected identically");
+  expectStatus(await anon.post("/api/auth/register", { name: "X", email: "bad", password: "short" }), 422, "register validates input");
+
+  const owner = await login("hello@gr8rstudio.com", "owner (m1)");
+  const member = await login("john@gr8rstudio.com", "member (m3)");
+  const admin = await login("sarah@gr8rstudio.com", "admin (m2)");
+  const backend = await login("marcus@gr8rstudio.com", "member (m6)");
+  for (const c of [owner, member, admin, backend]) c.ws = "w1";
+
+  const me = await owner.get("/api/auth/me");
+  ok(me.data.user.id === "m1" && me.data.workspaces.length === 3, "me returns user + 3 workspaces", me.data);
+
+  // ---------------------------------------------------------------- state shape matches the SPA
+  const st = await owner.get("/api/state");
+  expectStatus(st, 200, "state loads");
+  const d = st.data.data;
+  ok(d.me === "m1" && d.ws.name === "Gr8r Studio" && d.ws.url === "gr8rstudio", "ws + me", d.ws);
+  ok(d.members.length === 8 && d.members[0].role === "Owner" && d.members.find((m: any) => m.id === "m8").status === "invited", "members in SPA shape");
+  ok(d.projects.length === 7 && d.projOrder.join() === "p1,p2,p3,p4,p5,p6,p7", "admin/owner sees all 7 projects incl. private p6");
+  const t3 = d.tasks.find((t: any) => t.id === "t3");
+  ok(t3 && t3.key === "WEB-109" && t3.subtasks.length === 4 && t3.attachments.length === 2 && t3.fav === true && t3.desc.includes("<b>"), "task t3 shape (key, subtasks, attachments, fav, html desc)", t3);
+  ok(typeof t3.created === "number" && typeof t3.updated === "number" && t3.order === 3, "timestamps are epoch ms, order kept");
+  ok(d.comments.find((c: any) => c.id === "c1").re["👍"].length === 2, "comment reactions");
+  ok(d.notifs.length === 10 && d.notifs.filter((n: any) => !n.read).length === 6, "notifications for m1");
+  ok(d.files.length === 12 && d.events.length === 6 && d.savedViews.length === 1 && d.invoices[0].amt === "$96.00", "files/events/views/invoices");
+  ok(d.teams.length === 4 && d.sessions.some((s: any) => s.cur), "teams + current session");
+  ok(st.data.prefs.name === "Tanjim Islam", "prefs merged with profile");
+  ok(d.notifPrefs.email_mention === true && !("emailMention" in d.notifPrefs), "JSON values round-trip unchanged (snake_case keys kept)", d.notifPrefs);
+
+  // ---------------------------------------------------------------- visibility
+  const mst = (await member.get("/api/state")).data.data;
+  ok(!mst.projects.some((p: any) => p.id === "p6") && !mst.tasks.some((t: any) => t.project === "p6"), "member cannot see private project p6 or its tasks");
+  const bst = (await backend.get("/api/state")).data.data;
+  ok(bst.projects.some((p: any) => p.id === "p6"), "project member m6 sees private p6");
+  expectStatus(await member.get("/api/projects/p6"), 404, "private project is 404 for non-members");
+  ok(mst.notifs.length === 0, "notifications are per-user");
+
+  // ---------------------------------------------------------------- sync: create project + task with subtasks
+  const pid = "p" + uniq;
+  const tid = "t" + uniq;
+  let r = await member.sync([
+    { op: "put", c: "projects", id: pid, v: { key: "SMK", name: "Smoke Project", icon: "zap", color: "teal", status: "active", team: "eng", lead: "m3", members: ["m3", "m4"], desc: "", milestones: [{ name: "M1", date: "2030-01-01" }] } },
+    { op: "put", c: "tasks", id: tid, v: { project: pid, title: "First task", status: "todo", assignee: "m4", priority: "high", due: "2030-01-10", labels: ["frontend"], subtasks: [{ id: "s" + uniq, title: "Sub A", done: false }], desc: "<p onclick=alert(1)>Hi<script>x()</script></p>", order: 1 } },
+    { op: "put", c: "activity", id: "a" + uniq, v: { by: "m1", verb: "created", task: tid, project: pid, extra: "" } },
+  ]);
+  ok(r.status === 200 && r.data.applied === 3 && r.data.rejected.length === 0, "sync creates project, task, activity", r.data);
+  let task = (await member.get(`/api/tasks/${tid}`)).data;
+  ok(task.key === "SMK-103" && task.subtasks[0].title === "Sub A" && task.desc === "<p>Hi</p>", "server assigns key and sanitizes HTML", task);
+  ok(task.activity[0].by === "m3", "activity actor is the caller, not the claimed 'by'", task.activity);
+  const emma = await login("emma@gr8rstudio.com", "member (m4)");
+  emma.ws = "w1";
+  let en = (await emma.get("/api/notifications")).data.notifications;
+  ok(en.some((n: any) => n.type === "assign" && n.task === tid && n.by === "m3"), "assignee gets an 'assign' notification", en.slice(0, 3));
+
+  // ---------------------------------------------------------------- sync: update status, subtasks, fav
+  r = await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...task, status: "done", fav: true, subtasks: [{ id: "s" + uniq, title: "Sub A", done: true }, { id: "s2" + uniq, title: "Sub B", done: false }] } }]);
+  ok(r.data.applied === 1, "sync updates task", r.data);
+  task = (await member.get(`/api/tasks/${tid}`)).data;
+  ok(task.status === "done" && task.completedAt && task.fav && task.subtasks.length === 2 && task.subtasks[0].done, "status/completedAt/fav/subtasks updated", task);
+  ok(!(await owner.get(`/api/tasks/${tid}`)).data.fav, "favorites are per-user");
+
+  // ---------------------------------------------------------------- comments, mentions, reactions
+  const cid = "c" + uniq;
+  r = await member.sync([{ op: "put", c: "comments", id: cid, v: { task: tid, text: "Ping @Tanjim Islam please review", re: {} } }]);
+  ok(r.data.applied === 1, "comment via sync");
+  const on = (await owner.get("/api/notifications")).data;
+  ok(on.notifications.some((n: any) => n.type === "mention" && n.task === tid), "mentioned user notified");
+  r = await owner.post(`/api/comments/${cid}/reactions`, { emoji: "🎉" });
+  ok(r.data.re["🎉"].includes("m1"), "reaction toggled on");
+  r = await member.sync([{ op: "put", c: "comments", id: cid, v: { task: tid, text: "Ping @Tanjim Islam please review", re: { "🎉": [] } } }]);
+  const cm = (await member.get(`/api/tasks/${tid}/comments`)).data.comments.find((c: any) => c.id === cid);
+  ok(cm.re["🎉"].includes("m1"), "a user cannot remove someone else's reaction", cm);
+  r = await owner.patch(`/api/comments/${cid}`, { text: "hijack" });
+  expectStatus(r, 403, "cannot edit someone else's comment");
+  r = await owner.del(`/api/comments/${cid}`);
+  expectStatus(r, 204, "owner (admin) can delete any comment");
+
+  // ---------------------------------------------------------------- permissions through sync
+  r = await member.sync([{ op: "put", c: "tasks", id: "t49", v: { project: "p6", title: "Sneaky", status: "todo" } }]);
+  ok(r.data.rejected.length === 1 && r.data.rejected[0].code === "not_found", "member cannot write into a private project", r.data);
+  r = await member.sync([{ op: "put", c: "members", id: "m4", v: { name: "Emma Wilson", email: "emma@gr8rstudio.com", role: "Admin", team: "design", title: "Product Designer", c: "#23918A", status: "active", tz: "Berlin" } }]);
+  ok(r.data.rejected[0]?.code === "forbidden", "member cannot promote someone", r.data);
+  r = await member.sync([{ op: "set", c: "ws", v: { name: "Hacked", url: "hacked" } }]);
+  ok(r.data.rejected[0]?.code === "forbidden", "member cannot rename the workspace");
+  r = await member.sync([{ op: "put", c: "tasks", id: "t1", v: { project: "p1", title: "" } }]);
+  ok(r.data.rejected[0]?.code === "validation_failed", "invalid task rejected with validation error", r.data);
+  r = await member.sync([
+    { op: "put", c: "tasks", id: "t" + uniq + "x", v: { project: pid, title: "Batch ok", status: "backlog" } },
+    { op: "put", c: "tasks", id: "t" + uniq + "y", v: { project: "nope", title: "Batch bad" } },
+  ]);
+  ok(r.data.applied === 1 && r.data.rejected.length === 1, "one bad op does not block the batch", r.data);
+
+  // ---------------------------------------------------------------- REST: tasks + projects
+  r = await member.get(`/api/tasks?assignee=me&status=todo,progress`);
+  ok(r.status === 200 && r.data.tasks.every((t: any) => t.assignee === "m3" && ["todo", "progress"].includes(t.status)), "task filters", r.data.tasks?.length);
+  r = await member.get(`/api/tasks?q=wireframes`);
+  ok(r.data.tasks.some((t: any) => t.id === "t3"), "full-text task search");
+  r = await member.post("/api/tasks", { project: pid, title: "REST task", priority: "low" });
+  expectStatus(r, 201, "REST create task");
+  const rid = r.data.id;
+  ok(r.data.key === "SMK-109", "sequential keys continue (103, 106, 109)", r.data.key);
+  r = await member.patch(`/api/tasks/${rid}`, { status: "review", assignee: "m3" });
+  ok(r.data.status === "review" && r.data.assignee === "m3" && r.data.title === "REST task", "REST PATCH merges partial update", r.data);
+  r = await member.post(`/api/tasks/${rid}/subtasks`, { title: "via REST" });
+  ok(r.status === 201 && r.data.length === 1, "REST add subtask");
+  r = await member.patch(`/api/tasks/${rid}/subtasks/${r.data[0].id}`, { done: true });
+  ok(r.data.done === true, "REST toggle subtask");
+  r = await member.patch(`/api/tasks/${rid}`, { project: "p1" });
+  ok(r.data.project === "p1" && r.data.key.startsWith("WEB-"), "moving a task re-keys it in the new project", r.data.key);
+  r = await member.post(`/api/tasks/${rid}/comments`, { text: "REST comment" });
+  expectStatus(r, 201, "REST comment");
+  r = await member.get(`/api/projects?archived=false`);
+  ok(r.data.projects.find((p: any) => p.id === pid)?.stats.total >= 2, "project list with stats");
+  r = await member.patch(`/api/projects/${pid}`, { archived: true });
+  ok(r.data.archived === true && typeof r.data.archivedAt === "number", "archive project");
+  r = await member.patch(`/api/projects/${pid}`, { archived: false });
+  ok(r.data.archived === false, "restore project");
+  r = await member.patch(`/api/projects/${pid}`, { private: true });
+  ok(r.status === 200, "lead can make own project private");
+  expectStatus(await admin.get(`/api/projects/${pid}`), 200, "admins still see private projects");
+
+  // ---------------------------------------------------------------- files
+  const fd = new FormData();
+  fd.append("file", new Blob(["hello gr8r"], { type: "text/plain" }), "notes.txt");
+  fd.append("task", tid);
+  r = await member.req("POST", "/api/files", undefined, { body: fd });
+  ok(r.status === 201 && r.data.files[0].size === "10 B" && r.data.files[0].url, "upload file", r.data);
+  const fid = r.data.files[0].id;
+  const dl = await fetch(`${API}/api/files/${fid}/download`, { headers: { cookie: member.cookie, "x-workspace-id": "w1" } });
+  ok(dl.status === 200 && (await dl.text()) === "hello gr8r", "download returns original bytes");
+  task = (await member.get(`/api/tasks/${tid}`)).data;
+  ok(task.attachments.some((a: any) => a.id === fid), "upload shows as task attachment");
+  expectStatus(await member.del(`/api/files/${fid}`), 204, "delete file");
+
+  // ---------------------------------------------------------------- misc REST
+  ok((await owner.get("/api/search?q=nav")).data.tasks.length > 0, "global search");
+  const dash = (await owner.get("/api/dashboard")).data;
+  ok(typeof dash.me.open === "number" && dash.projects.length >= 7, "dashboard");
+  ok((await owner.get("/api/activity?limit=5")).data.activity.length === 5, "activity feed");
+  r = await owner.post("/api/notifications/read-all");
+  ok((await owner.get("/api/notifications?unread=true")).data.unread === 0, "mark all read");
+  r = await owner.post("/api/events", { title: "Smoke sync", date: "2030-02-02", time: "10:00", project: "p1" });
+  expectStatus(r, 201, "create event");
+  expectStatus(await owner.del(`/api/events/${r.data.id}`), 204, "delete event");
+  r = await owner.post("/api/views", { name: "Mine", type: "board", project: "p1", filters: [] });
+  expectStatus(r, 201, "create saved view");
+  ok(!(await member.get("/api/views")).data.views.some((v: any) => v.id === r.data.id), "saved views are private");
+  r = await admin.post("/api/teams", { name: "Data " + uniq, icon: "database", c: "#112233" });
+  expectStatus(r, 201, "create team");
+  expectStatus(await member.del(`/api/teams/${r.data.id}`), 403, "members cannot delete teams");
+  expectStatus(await admin.del(`/api/teams/${r.data.id}`), 204, "admins delete teams");
+
+  // ---------------------------------------------------------------- invitations
+  const email = `new-${uniq}@example.com`;
+  expectStatus(await member.post("/api/members", { email }), 403, "members cannot invite");
+  r = await admin.post("/api/members", { email, role: "Member" });
+  ok(r.status === 201 && r.data.inviteLink.includes("token="), "admin invites by email", r.data);
+  const token = new URL(r.data.inviteLink.replace("#", "")).searchParams.get("token") ?? r.data.inviteLink.split("token=")[1];
+  const invited = new Client("invitee");
+  r = await invited.post("/api/auth/accept-invite", { token, password: "brand-new-pass-9", name: "New Person" });
+  ok(r.status === 200 && r.data.workspaces.includes("w1"), "invitee accepts and joins", r.data);
+  invited.ws = "w1";
+  ok((await invited.get("/api/state")).status === 200, "invitee can load the workspace");
+  expectStatus(await invited.post("/api/auth/accept-invite", { token, password: "brand-new-pass-9" }), 400, "invite tokens are single-use");
+
+  // ---------------------------------------------------------------- registration + new workspace
+  const fresh = new Client("fresh");
+  r = await fresh.post("/api/auth/register", { name: "Fresh User", email: `fresh-${uniq}@example.com`, password: "a-strong-pass-1" });
+  expectStatus(r, 201, "register");
+  expectStatus(await fresh.get("/api/state"), 409, "no workspace yet → 409 no_workspace");
+  r = await fresh.post("/api/workspaces", { name: "Fresh Co", url: `fresh-${uniq}` });
+  expectStatus(r, 201, "create workspace");
+  fresh.ws = r.data.id;
+  const fs = (await fresh.get("/api/state")).data;
+  ok(fs.role === "Owner" && fs.data.teams.length === 4 && fs.data.projects.length === 0, "new workspace has default teams", fs.data.teams);
+  expectStatus(await fresh.get("/api/tasks/t1"), 404, "workspaces are isolated");
+  fresh.ws = "w1";
+  expectStatus(await fresh.get("/api/state"), 403, "cannot open a workspace you're not in");
+
+  // ---------------------------------------------------------------- sessions
+  r = await member.post("/api/auth/logout");
+  expectStatus(await member.get("/api/state"), 401, "logout revokes the session");
+
+  // cleanup
+  await owner.del(`/api/projects/${pid}`);
+  console.log(`\nAll ${passed} checks passed.`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

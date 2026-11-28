@@ -1,3 +1,4 @@
+import { hooks as syncHooks } from '../core/store.js'; /* gr8r:api */
 /* =====================================================================
    ACTIONS · INPUT HANDLERS · DRAG & DROP · KEYBOARD · INIT
    ===================================================================== */
@@ -799,6 +800,7 @@ A.previewFile = el => {
 };
 export function handleFiles(files, ctx) {
   if (!files || !files.length) return;
+  if (syncHooks.upload && syncHooks.upload(files, ctx)) return;
   if (S.ui.offline) {
     toast("Upload failed — you're offline.", { kind: 'err', action: 'Try again', onAction: () => {} });
     return;

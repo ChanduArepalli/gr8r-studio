@@ -1,0 +1,57 @@
+# Edge proxy. DOMAIN=projects.example.com gets a Let's Encrypt certificate automatically
+# (ports 80/443 must be reachable). DOMAIN=localhost uses Caddy's internal CA for testing.
+{
+	email {$ACME_EMAIL}
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	import security_headers
+
+	# API, admin console and its assets → Next.js replicas (Docker DNS returns every healthy replica)
+	@app path /api/* /admin /admin/* /_next/*
+	handle @app {
+		request_body {
+			max_size 200MB
+		}
+		# the admin console is a Next.js page and needs its inline hydration scripts
+		header /admin* Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		reverse_proxy {
+			dynamic a {
+				name api
+				port 3000
+				refresh 5s
+			}
+			lb_policy least_conn
+			lb_retries 2
+			fail_duration 30s
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Everything else → the static SPA
+	handle {
+		header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:"
+		reverse_proxy web:8080
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

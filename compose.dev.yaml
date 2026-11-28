@@ -1,0 +1,13 @@
+# Local development: expose Postgres and Redis on localhost and skip the edge proxy.
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d db redis
+#   cd server && npm run dev      # API on :3000      ·   bun run dev   # SPA on :5173 (proxies /api)
+services:
+  db:
+    ports: ['127.0.0.1:5432:5432']
+    networks: [backend, devnet]
+  redis:
+    ports: ['127.0.0.1:6379:6379']
+    networks: [backend, devnet]
+
+networks:
+  devnet: {}

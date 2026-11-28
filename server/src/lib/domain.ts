@@ -1,0 +1,665 @@
+/**
+ * Domain writes. Every mutation — whether it comes from a REST route or from the SPA's
+ * /api/state/sync batch — goes through these functions, so validation, permissions and
+ * side effects (notifications, favorites, activity) live in exactly one place.
+ *
+ * Inputs use the SPA's object shapes (see model.ts).
+ */
+import { z } from "zod";
+import type { Db } from "./db";
+import { type Ctx, ID_RE, assertWriter, assertAdmin, assertMembers, assertProjectAccess, atLeast, visibleProjects, taskProject } from "./access";
+import { issueToken } from "./tokens";
+import { ApiError, badRequest, forbidden, notFound, conflict } from "./errors";
+import { cleanHtml, plain } from "./sanitize";
+import { notify, mentionedUserIds, logActivity } from "./activity";
+import { ROLE_IN } from "./model";
+import { auditCtx } from "./audit";
+
+/* ------------------------------------------------------------------ shared schemas */
+export const zId = z.string().regex(ID_RE, "Invalid id");
+const zRef = z
+  .union([zId, z.literal(""), z.null()])
+  .optional()
+  .transform((v) => (v ? v : null));
+const zDate = z
+  .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD"), z.literal(""), z.null()])
+  .optional()
+  .transform((v) => (v ? v : null));
+const zMs = z.number().finite().nullable().optional();
+const toTs = (v: number | null | undefined) => (v == null ? null : new Date(Math.min(v, Date.now() + 60_000)));
+const zColorHex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Expected #RRGGBB");
+
+/** Splits known keys from the rest so unknown UI fields survive a round-trip in `extra`. */
+function splitExtra(raw: unknown, known: string[]): Record<string, unknown> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) if (!known.includes(k) && v !== undefined && typeof v !== "function") out[k] = v;
+  const size = JSON.stringify(out).length;
+  if (size > 32_000) throw badRequest("Too much extra data on this record");
+  return out;
+}
+
+async function setFavorite(db: Db, ctx: Ctx, type: "project" | "task", id: string, fav: boolean | undefined) {
+  if (fav === undefined) return;
+  if (fav)
+    await db`INSERT INTO favorites (user_id, entity_type, entity_id) VALUES (${ctx.user.id}, ${type}, ${id}) ON CONFLICT DO NOTHING`;
+  else await db`DELETE FROM favorites WHERE user_id = ${ctx.user.id} AND entity_type = ${type} AND entity_id = ${id}`;
+}
+
+async function ownedByWorkspace(db: Db, table: "projects" | "tasks" | "teams" | "files" | "events", id: string, ws: string) {
+  const rows = await db`SELECT workspace_id FROM ${db(table)} WHERE id = ${id}`;
+  if (rows.length && rows[0].workspaceId !== ws) throw conflict("That id is already in use");
+  return rows.length > 0;
+}
+
+/* ================================================================== teams */
+export const TeamIn = z.object({
+  id: zId,
+  name: z.string().trim().min(1).max(80),
+  icon: z.string().max(40).default("users"),
+  c: zColorHex.default("#8A867E"),
+  desc: z.string().max(500).default(""),
+});
+
+export async function putTeam(db: Db, ctx: Ctx, raw: unknown) {
+  assertWriter(ctx);
+  const v = TeamIn.parse(raw);
+  await ownedByWorkspace(db, "teams", v.id, ctx.workspaceId);
+  await db`
+    INSERT INTO teams (id, workspace_id, name, icon, color, description)
+    VALUES (${v.id}, ${ctx.workspaceId}, ${v.name}, ${v.icon}, ${v.c}, ${v.desc})
+    ON CONFLICT (id) DO UPDATE SET name = excluded.name, icon = excluded.icon, color = excluded.color,
+      description = excluded.description
+    WHERE teams.workspace_id = ${ctx.workspaceId}`;
+  return v.id;
+}
+
+export async function deleteTeam(db: Db, ctx: Ctx, id: string) {
+  assertAdmin(ctx);
+  const r = await db`DELETE FROM teams WHERE id = ${id} AND workspace_id = ${ctx.workspaceId} RETURNING id`;
+  if (!r.length) throw notFound("Team");
+  await auditCtx(db, ctx, "team.deleted", { type: "team", id });
+}
+
+/* ================================================================== members */
+export const MemberIn = z.object({
+  id: zId,
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().toLowerCase().email(),
+  role: z.enum(["Owner", "Admin", "Member", "Guest"]).default("Member"),
+  team: zRef,
+  title: z.string().max(120).default("Member"),
+  c: zColorHex.default("#6B7280"),
+  status: z.enum(["active", "invited"]).default("invited"),
+  tz: z.string().max(80).default("—"),
+});
+
+/**
+ * Upserts a workspace member. New ids/emails become invitations.
+ * Admins manage role/team/anyone's profile; members may edit their own name/title/colour/tz.
+ * Returns the invite token for newly invited users (the caller decides how to deliver it).
+ */
+export async function putMember(db: Db, ctx: Ctx, raw: unknown): Promise<{ id: string; inviteToken?: string }> {
+  const v = MemberIn.parse(raw);
+  const role = ROLE_IN[v.role];
+  const [cur] = await db<{ userId: string; role: string; teamId: string | null }[]>`
+    SELECT m.user_id, m.role, m.team_id FROM workspace_members m WHERE m.workspace_id = ${ctx.workspaceId} AND m.user_id = ${v.id}`;
+
+  if (cur) {
+    const self = v.id === ctx.user.id;
+    const admin = atLeast(ctx.role, "admin");
+    if (!self && !admin) throw forbidden("Only admins can edit other members");
+    if (role !== cur.role) {
+      if (!admin) throw forbidden("Only admins can change roles");
+      if (role === "owner" || cur.role === "owner") throw forbidden("Use ownership transfer to change the owner");
+      if (cur.role === "admin" && ctx.role !== "owner" && !self) throw forbidden("Only the owner can change an admin's role");
+    }
+    if ((v.team ?? null) !== cur.teamId && !admin && !self) throw forbidden("Only admins can move members between teams");
+    if (v.team) await assertTeam(db, ctx, v.team);
+    await db`UPDATE workspace_members SET role = ${role}, team_id = ${v.team} WHERE workspace_id = ${ctx.workspaceId} AND user_id = ${v.id}`;
+    if (role !== cur.role) await auditCtx(db, ctx, "member.role_changed", { type: "user", id: v.id }, { from: cur.role, to: role });
+    await db`UPDATE users SET name = ${v.name}, title = ${v.title}, color = ${v.c}, tz = ${v.tz} WHERE id = ${v.id}`;
+    return { id: v.id };
+  }
+
+  // ---- invitation
+  assertAdmin(ctx);
+  if (role === "owner") throw badRequest("Invite as Admin, then transfer ownership");
+  if (v.team) await assertTeam(db, ctx, v.team);
+  let [user] = await db<{ id: string }[]>`SELECT id FROM users WHERE email = ${v.email}`;
+  if (!user) {
+    [user] = await db<{ id: string }[]>`
+      INSERT INTO users (id, email, name, title, color, tz) VALUES (${v.id}, ${v.email}, ${v.name}, ${v.title}, ${v.c}, ${v.tz})
+      ON CONFLICT (id) DO UPDATE SET id = users.id RETURNING id`;
+    if (user.id !== v.id) throw conflict("That id is already in use");
+  }
+  await db`
+    INSERT INTO workspace_members (workspace_id, user_id, role, status, team_id, invited_by)
+    VALUES (${ctx.workspaceId}, ${user.id}, ${role}, 'invited', ${v.team}, ${ctx.user.id})
+    ON CONFLICT (workspace_id, user_id) DO NOTHING`;
+  const inviteToken = await issueToken(db, user.id, "invite", 14 * 24);
+  await auditCtx(db, ctx, "member.invited", { type: "user", id: user.id }, { email: v.email, role });
+  return { id: user.id, inviteToken };
+}
+
+async function assertTeam(db: Db, ctx: Ctx, teamId: string) {
+  const r = await db`SELECT 1 FROM teams WHERE id = ${teamId} AND workspace_id = ${ctx.workspaceId}`;
+  if (!r.length) throw badRequest("Unknown team");
+}
+
+export async function removeMember(db: Db, ctx: Ctx, userId: string) {
+  const self = userId === ctx.user.id;
+  if (!self) assertAdmin(ctx);
+  const [m] = await db<{ role: string }[]>`SELECT role FROM workspace_members WHERE workspace_id = ${ctx.workspaceId} AND user_id = ${userId}`;
+  if (!m) throw notFound("Member");
+  if (m.role === "owner") throw forbidden("Transfer ownership before removing the owner");
+  if (m.role === "admin" && ctx.role !== "owner" && !self) throw forbidden("Only the owner can remove an admin");
+  await db`DELETE FROM project_members pm USING projects p
+           WHERE pm.project_id = p.id AND p.workspace_id = ${ctx.workspaceId} AND pm.user_id = ${userId}`;
+  await db`UPDATE tasks SET assignee_id = NULL WHERE workspace_id = ${ctx.workspaceId} AND assignee_id = ${userId}`;
+  await db`DELETE FROM workspace_members WHERE workspace_id = ${ctx.workspaceId} AND user_id = ${userId}`;
+  await auditCtx(db, ctx, self ? "member.left" : "member.removed", { type: "user", id: userId }, { role: m.role });
+}
+
+export async function transferOwnership(db: Db, ctx: Ctx, toUserId: string) {
+  if (ctx.role !== "owner") throw forbidden("Only the owner can transfer ownership");
+  const [m] = await db`SELECT status FROM workspace_members WHERE workspace_id = ${ctx.workspaceId} AND user_id = ${toUserId}`;
+  if (!m || m.status !== "active") throw badRequest("The new owner must be an active member");
+  await db`UPDATE workspace_members SET role = 'admin' WHERE workspace_id = ${ctx.workspaceId} AND user_id = ${ctx.user.id}`;
+  await db`UPDATE workspace_members SET role = 'owner' WHERE workspace_id = ${ctx.workspaceId} AND user_id = ${toUserId}`;
+  await auditCtx(db, ctx, "workspace.ownership_transferred", { type: "user", id: toUserId });
+}
+
+/* ================================================================== projects */
+const Milestone = z.object({ name: z.string().trim().min(1).max(120), date: zDate }).passthrough();
+export const ProjectIn = z.object({
+  id: zId,
+  key: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,9}$/, "Key: 2–10 letters/digits, starting with a letter"),
+  name: z.string().trim().min(1).max(120),
+  icon: z.string().max(40).default("folder"),
+  color: z.string().max(20).default("indigo"),
+  status: z.enum(["planning", "active", "risk", "hold", "complete"]).default("planning"),
+  team: zRef,
+  lead: zRef,
+  due: zDate,
+  start: zDate,
+  fav: z.boolean().optional(),
+  members: z.array(zId).max(500).default([]),
+  desc: z.string().max(5000).default(""),
+  milestones: z.array(Milestone).max(100).default([]),
+  private: z.boolean().default(false),
+  archived: z.boolean().optional(),
+  archivedAt: zMs,
+});
+const PROJECT_KNOWN = [...Object.keys(ProjectIn.shape), "last"];
+
+export async function putProject(db: Db, ctx: Ctx, raw: unknown, opts: { log?: boolean } = {}) {
+  assertWriter(ctx);
+  const v = ProjectIn.parse(raw);
+  const extra = splitExtra(raw, PROJECT_KNOWN);
+  const exists = await ownedByWorkspace(db, "projects", v.id, ctx.workspaceId);
+  if (exists) await assertProjectAccess(db, ctx, v.id, true);
+  if (v.team) await assertTeam(db, ctx, v.team);
+  await assertMembers(db, ctx.workspaceId, [v.lead, ...v.members]);
+  if (v.start && v.due && v.due < v.start) throw badRequest("Due date is before the start date");
+
+  const archivedAt = v.archived ? toTs(v.archivedAt) ?? new Date() : null;
+  const members = [...new Set(v.members)];
+  if (!exists && !members.includes(ctx.user.id)) members.push(ctx.user.id);
+
+  if (exists) {
+    const [prev] = await db<{ isPrivate: boolean; leadId: string | null }[]>`SELECT is_private, lead_id FROM projects WHERE id = ${v.id}`;
+    if (prev.isPrivate !== v.private && !atLeast(ctx.role, "admin") && prev.leadId !== ctx.user.id)
+      throw forbidden("Only admins or the project lead can change project privacy");
+    await db`
+      UPDATE projects SET key = ${v.key}, name = ${v.name}, icon = ${v.icon}, color = ${v.color}, status = ${v.status},
+        team_id = ${v.team}, lead_id = ${v.lead}, start_date = ${v.start}, due_date = ${v.due}, is_private = ${v.private},
+        description = ${v.desc}, milestones = ${db.json(v.milestones as never)}, extra = ${db.json(extra as never)},
+        archived_at = CASE WHEN ${archivedAt}::timestamptz IS NULL THEN NULL ELSE coalesce(archived_at, ${archivedAt}) END
+      WHERE id = ${v.id}`;
+  } else {
+    const [{ pos }] = await db<{ pos: number }[]>`SELECT coalesce(max(position), 0) + 1 AS pos FROM projects WHERE workspace_id = ${ctx.workspaceId}`;
+    await db`
+      INSERT INTO projects (id, workspace_id, key, name, icon, color, status, team_id, lead_id, start_date, due_date,
+        is_private, description, milestones, extra, position, archived_at, created_by)
+      VALUES (${v.id}, ${ctx.workspaceId}, ${v.key}, ${v.name}, ${v.icon}, ${v.color}, ${v.status}, ${v.team}, ${v.lead},
+        ${v.start}, ${v.due}, ${v.private}, ${v.desc}, ${db.json(v.milestones as never)}, ${db.json(extra as never)},
+        ${pos}, ${archivedAt}, ${ctx.user.id})`;
+    if (opts.log) await logActivity(db, ctx, { verb: "created project", projectId: v.id });
+  }
+  await db`DELETE FROM project_members WHERE project_id = ${v.id} AND user_id <> ALL(${members}::text[])`;
+  if (members.length)
+    await db`INSERT INTO project_members (project_id, user_id) SELECT ${v.id}, unnest(${members}::text[]) ON CONFLICT DO NOTHING`;
+  await setFavorite(db, ctx, "project", v.id, v.fav);
+  return v.id;
+}
+
+export async function deleteProject(db: Db, ctx: Ctx, id: string) {
+  await assertProjectAccess(db, ctx, id, true);
+  const [p] = await db<{ leadId: string | null; createdBy: string | null }[]>`SELECT lead_id, created_by FROM projects WHERE id = ${id}`;
+  if (!atLeast(ctx.role, "admin") && p.leadId !== ctx.user.id && p.createdBy !== ctx.user.id)
+    throw forbidden("Only admins or the project lead can delete a project");
+  await db`DELETE FROM favorites WHERE entity_type = 'task' AND entity_id IN (SELECT id FROM tasks WHERE project_id = ${id})`;
+  await db`DELETE FROM favorites WHERE entity_type = 'project' AND entity_id = ${id}`;
+  await db`DELETE FROM projects WHERE id = ${id}`;
+  await auditCtx(db, ctx, "project.deleted", { type: "project", id });
+}
+
+export async function setProjectOrder(db: Db, ctx: Ctx, raw: unknown) {
+  assertWriter(ctx);
+  const ids = z.array(zId).max(2000).parse(raw);
+  if (!ids.length) return;
+  await db`
+    UPDATE projects p SET position = o.ord
+    FROM unnest(${ids}::text[]) WITH ORDINALITY AS o(id, ord)
+    WHERE p.id = o.id AND ${visibleProjects(db, ctx)}`;
+}
+
+/* ================================================================== tasks */
+const SubtaskIn = z
+  .object({
+    id: zId,
+    title: z.string().trim().min(1).max(300),
+    done: z.boolean().default(false),
+    assignee: zRef,
+    due: zDate,
+  })
+  .passthrough();
+const AttachmentIn = z
+  .object({
+    id: zId,
+    name: z.string().min(1).max(255),
+    type: z.string().max(20).default("file"),
+    size: z.union([z.string().max(40), z.number()]).optional(),
+    by: zRef,
+    at: zMs,
+  })
+  .passthrough();
+
+export const TaskIn = z.object({
+  id: zId,
+  key: z.string().max(24).regex(/^[A-Z][A-Z0-9]{1,9}-\d{1,9}$/, "Invalid task key").optional().or(z.literal("")),
+  project: zId,
+  title: z.string().trim().min(1).max(300),
+  status: z.enum(["backlog", "todo", "progress", "review", "done"]).default("todo"),
+  assignee: zRef,
+  priority: z.enum(["urgent", "high", "medium", "low", "none"]).default("none"),
+  due: zDate,
+  start: zDate,
+  labels: z.array(z.string().max(40)).max(30).default([]),
+  subtasks: z.array(SubtaskIn).max(200).default([]),
+  attachments: z.array(AttachmentIn).max(200).optional(),
+  deps: z.array(zId).max(100).default([]),
+  desc: z.string().max(200_000).default(""),
+  estimate: z.union([z.string().max(20), z.number(), z.null()]).optional().transform((v) => (v == null || v === "" ? null : String(v))),
+  created: zMs,
+  updated: zMs,
+  order: z.number().finite().optional(),
+  fav: z.boolean().optional(),
+  recur: z.string().max(40).nullable().optional(),
+  completedAt: zMs,
+  archived: z.boolean().optional(),
+  archivedAt: zMs,
+  createdBy: zRef,
+});
+const TASK_KNOWN = Object.keys(TaskIn.shape);
+
+type PrevTask = { status: string; assigneeId: string | null; projectId: string; title: string; key: string; createdBy: string | null };
+
+export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: boolean } = {}) {
+  assertWriter(ctx);
+  const v = TaskIn.parse(raw);
+  const extra = splitExtra(raw, TASK_KNOWN);
+  const exists = await ownedByWorkspace(db, "tasks", v.id, ctx.workspaceId);
+  let prev: PrevTask | undefined;
+  if (exists) {
+    [prev] = await db<PrevTask[]>`SELECT status, assignee_id, project_id, title, key, created_by FROM tasks WHERE id = ${v.id}`;
+    await assertProjectAccess(db, ctx, prev.projectId, true);
+  }
+  await assertProjectAccess(db, ctx, v.project, true);
+  await assertMembers(db, ctx.workspaceId, [v.assignee, ...v.subtasks.map((s) => s.assignee)]);
+  const start = v.start && v.due && v.start > v.due ? v.due : v.start;
+  const archivedAt = v.archived ? toTs(v.archivedAt) ?? new Date() : null;
+  const desc = v.desc ? cleanHtml(v.desc) : "";
+
+  // deps must point to tasks in the same workspace (silently drop dangling ones)
+  const deps = v.deps.length
+    ? (await db<{ id: string }[]>`SELECT id FROM tasks WHERE workspace_id = ${ctx.workspaceId} AND id IN ${db(v.deps)} AND id <> ${v.id}`).map((r) => r.id)
+    : [];
+
+  if (prev) {
+    let key = v.key || prev.key;
+    if (prev.projectId !== v.project) {
+      // moving to another project issues a fresh key in that project
+      const [{ k }] = await db<{ k: string }[]>`
+        UPDATE projects SET task_seq = task_seq + 3 WHERE id = ${v.project} RETURNING key || '-' || task_seq AS k`;
+      key = k;
+    }
+    await db`
+      UPDATE tasks SET project_id = ${v.project}, key = ${key}, title = ${v.title}, description = ${desc},
+        status = ${v.status}, priority = ${v.priority}, assignee_id = ${v.assignee}, start_date = ${start}, due_date = ${v.due},
+        estimate = ${v.estimate}, recur = ${v.recur ?? null}, labels = ${v.labels}, deps = ${deps},
+        extra = ${db.json(extra as never)}, position = coalesce(${v.order ?? null}, position),
+        archived_at = CASE WHEN ${archivedAt}::timestamptz IS NULL THEN NULL ELSE coalesce(archived_at, ${archivedAt}) END
+      WHERE id = ${v.id}`;
+  } else {
+    const created = toTs(v.created) ?? new Date();
+    const order = v.order ?? (await db<{ n: number }[]>`SELECT coalesce(max(position), 0) + 1 AS n FROM tasks WHERE project_id = ${v.project}`)[0].n;
+    await db`
+      INSERT INTO tasks (id, workspace_id, project_id, key, title, description, status, priority, assignee_id, created_by,
+        start_date, due_date, estimate, recur, labels, deps, extra, position, archived_at, created_at)
+      VALUES (${v.id}, ${ctx.workspaceId}, ${v.project}, ${v.key || null}, ${v.title}, ${desc}, ${v.status}, ${v.priority},
+        ${v.assignee}, ${ctx.user.id}, ${start}, ${v.due}, ${v.estimate}, ${v.recur ?? null}, ${v.labels}, ${deps},
+        ${db.json(extra as never)}, ${order}, ${archivedAt}, ${created})`;
+    if (opts.log) await logActivity(db, ctx, { verb: "created", taskId: v.id, projectId: v.project });
+  }
+
+  // ---- subtasks: the list in the payload is authoritative
+  const subIds = v.subtasks.map((s) => s.id);
+  await db`DELETE FROM subtasks WHERE task_id = ${v.id} AND id <> ALL(${subIds}::text[])`;
+  for (const [i, s] of v.subtasks.entries()) {
+    const sExtra = splitExtra(s, ["id", "title", "done", "assignee", "due"]);
+    const r = await db`
+      INSERT INTO subtasks (id, task_id, title, done, assignee_id, due_date, extra, position)
+      VALUES (${s.id}, ${v.id}, ${s.title}, ${s.done}, ${s.assignee}, ${s.due}, ${db.json(sExtra as never)}, ${i})
+      ON CONFLICT (id) DO UPDATE SET title = excluded.title, done = excluded.done, assignee_id = excluded.assignee_id,
+        due_date = excluded.due_date, extra = excluded.extra, position = excluded.position
+      WHERE subtasks.task_id = ${v.id}
+      RETURNING id`;
+    if (!r.length) throw conflict(`Subtask id ${s.id} belongs to another task`);
+  }
+
+  // ---- attachments: metadata records for files the SPA attached; detach removed ones
+  if (v.attachments) {
+    const keep = v.attachments.map((a) => a.id);
+    await db`UPDATE files SET task_id = NULL WHERE task_id = ${v.id} AND id <> ALL(${keep}::text[])`;
+    for (const a of v.attachments) await upsertFileMeta(db, ctx, { ...a, project: v.project, task: v.id });
+  }
+
+  await setFavorite(db, ctx, "task", v.id, v.fav);
+
+  // ---- notifications
+  const ref = `${v.title}`;
+  if (v.assignee && v.assignee !== prev?.assigneeId)
+    await notify(db, ctx, [v.assignee], {
+      type: "assign", text: "assigned you", taskId: v.id, projectId: v.project,
+      snippet: [v.due ? `Due ${v.due}` : null, v.priority !== "none" ? `${cap(v.priority)} priority` : null].filter(Boolean).join(" · ") || ref,
+    });
+  if (prev && prev.status !== v.status) {
+    const label = STATUS_NAME[v.status];
+    if (opts.log) await logActivity(db, ctx, { verb: v.status === "done" ? "completed" : "moved", taskId: v.id, projectId: v.project, extra: v.status === "done" ? "" : `to ${label}` });
+    const watchers = [prev.createdBy, v.assignee];
+    await notify(db, ctx, watchers, {
+      type: "update", text: v.status === "done" ? "completed" : `moved to ${label}`, taskId: v.id, projectId: v.project,
+      snippet: v.status === "done" ? v.title : `${STATUS_NAME[prev.status]} → ${label}`,
+    });
+  }
+  return v.id;
+}
+
+const STATUS_NAME: Record<string, string> = { backlog: "Backlog", todo: "To Do", progress: "In Progress", review: "Review", done: "Done" };
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+export async function deleteTask(db: Db, ctx: Ctx, id: string) {
+  await taskProject(db, ctx, id, true);
+  await db`DELETE FROM favorites WHERE entity_type = 'task' AND entity_id = ${id}`;
+  await db`UPDATE tasks SET deps = array_remove(deps, ${id}) WHERE workspace_id = ${ctx.workspaceId} AND ${id} = ANY(deps)`;
+  await db`DELETE FROM tasks WHERE id = ${id}`;
+}
+
+/* ================================================================== comments */
+export const CommentIn = z.object({
+  id: zId,
+  task: zId,
+  by: zRef,
+  at: zMs,
+  text: z.string().trim().min(1).max(20_000),
+  re: z.record(z.string().max(16), z.array(zId)).default({}),
+  edited: zMs,
+});
+
+export async function putComment(db: Db, ctx: Ctx, raw: unknown) {
+  const v = CommentIn.parse(raw);
+  const extra = splitExtra(raw, Object.keys(CommentIn.shape));
+  const projectId = await taskProject(db, ctx, v.task); // guests may comment on tasks they can see
+  const [cur] = await db<{ authorId: string | null; body: string; reactions: Record<string, string[]>; taskId: string }[]>`
+    SELECT author_id, body, reactions, task_id FROM comments WHERE id = ${v.id}`;
+  const text = plain(v.text);
+
+  if (cur) {
+    if (cur.taskId !== v.task) throw conflict("That id is already in use");
+    // Reactions: a user may only add/remove their own id under each emoji.
+    const reactions = mergeReactions(cur.reactions, v.re, ctx.user.id);
+    const editing = text !== cur.body;
+    if (editing && cur.authorId !== ctx.user.id) throw forbidden("You can only edit your own comments");
+    await db`UPDATE comments SET body = ${text}, reactions = ${db.json(reactions as never)}, extra = ${db.json(extra as never)},
+               edited_at = CASE WHEN ${editing} THEN now() ELSE edited_at END WHERE id = ${v.id}`;
+    return v.id;
+  }
+
+  const reactions = mergeReactions({}, v.re, ctx.user.id);
+  await db`
+    INSERT INTO comments (id, task_id, author_id, body, reactions, extra, created_at)
+    VALUES (${v.id}, ${v.task}, ${ctx.user.id}, ${text}, ${db.json(reactions as never)}, ${db.json(extra as never)},
+            ${toTs(v.at) ?? new Date()})`;
+
+  const [t] = await db<{ assigneeId: string | null; createdBy: string | null; title: string }[]>`
+    SELECT assignee_id, created_by, title FROM tasks WHERE id = ${v.task}`;
+  const mentioned = await mentionedUserIds(db, ctx.workspaceId, text);
+  await notify(db, ctx, mentioned, { type: "mention", text: "mentioned you in", snippet: text, taskId: v.task, projectId });
+  const others = [t.assigneeId, t.createdBy].filter((x) => x && !mentioned.includes(x));
+  await notify(db, ctx, others, { type: "comment", text: "commented on", snippet: text, taskId: v.task, projectId });
+  return v.id;
+}
+
+function mergeReactions(cur: Record<string, string[]>, next: Record<string, string[]>, me: string) {
+  const out: Record<string, string[]> = {};
+  for (const emoji of new Set([...Object.keys(cur), ...Object.keys(next)])) {
+    const others = (cur[emoji] ?? []).filter((u) => u !== me);
+    const mine = (next[emoji] ?? []).includes(me);
+    const list = mine ? [...others, me] : others;
+    if (list.length) out[emoji] = list;
+  }
+  return out;
+}
+
+export async function deleteComment(db: Db, ctx: Ctx, id: string) {
+  const [c] = await db<{ authorId: string | null; taskId: string }[]>`SELECT author_id, task_id FROM comments WHERE id = ${id}`;
+  if (!c) throw notFound("Comment");
+  await taskProject(db, ctx, c.taskId);
+  if (c.authorId !== ctx.user.id && !atLeast(ctx.role, "admin")) throw forbidden("You can only delete your own comments");
+  await db`DELETE FROM comments WHERE id = ${id}`;
+}
+
+/* ================================================================== files (metadata) */
+export const FileIn = z.object({
+  id: zId,
+  project: zRef,
+  task: zRef,
+  name: z.string().trim().min(1).max(255),
+  type: z.string().max(20).default("file"),
+  size: z.union([z.string().max(40), z.number()]).optional(),
+  by: zRef,
+  at: zMs,
+});
+
+async function upsertFileMeta(db: Db, ctx: Ctx, raw: unknown) {
+  const v = FileIn.parse(raw);
+  if (v.project) await assertProjectAccess(db, ctx, v.project, true);
+  else assertWriter(ctx);
+  const [cur] = await db<{ workspaceId: string; storageKey: string | null }[]>`SELECT workspace_id, storage_key FROM files WHERE id = ${v.id}`;
+  if (cur && cur.workspaceId !== ctx.workspaceId) throw conflict("That id is already in use");
+  const sizeLabel = typeof v.size === "number" ? "" : (v.size ?? "");
+  const sizeBytes = typeof v.size === "number" ? v.size : null;
+  if (cur) {
+    await db`UPDATE files SET name = ${v.name}, project_id = ${v.project}, task_id = ${v.task} WHERE id = ${v.id}`;
+  } else {
+    await db`
+      INSERT INTO files (id, workspace_id, project_id, task_id, uploaded_by, name, kind, size_label, size_bytes, created_at)
+      VALUES (${v.id}, ${ctx.workspaceId}, ${v.project}, ${v.task}, ${ctx.user.id}, ${v.name}, ${v.type}, ${sizeLabel},
+              ${sizeBytes}, ${toTs(v.at) ?? new Date()})`;
+  }
+  return v.id;
+}
+export const putFile = upsertFileMeta;
+
+export async function deleteFile(db: Db, ctx: Ctx, id: string): Promise<string | null> {
+  const [f] = await db<{ uploadedBy: string | null; projectId: string | null; storageKey: string | null; workspaceId: string }[]>`
+    SELECT uploaded_by, project_id, storage_key, workspace_id FROM files WHERE id = ${id}`;
+  if (!f || f.workspaceId !== ctx.workspaceId) throw notFound("File");
+  if (f.projectId) await assertProjectAccess(db, ctx, f.projectId, true);
+  else assertWriter(ctx);
+  await db`DELETE FROM files WHERE id = ${id}`;
+  return f.storageKey;
+}
+
+/* ================================================================== events */
+export const EventIn = z.object({
+  id: zId,
+  title: z.string().trim().min(1).max(200),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  time: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+  project: zRef,
+});
+
+export async function putEvent(db: Db, ctx: Ctx, raw: unknown) {
+  const v = EventIn.parse(raw);
+  const extra = splitExtra(raw, Object.keys(EventIn.shape));
+  if (v.project) await assertProjectAccess(db, ctx, v.project, true);
+  else assertWriter(ctx);
+  await ownedByWorkspace(db, "events", v.id, ctx.workspaceId);
+  await db`
+    INSERT INTO events (id, workspace_id, project_id, title, date, time, extra, created_by)
+    VALUES (${v.id}, ${ctx.workspaceId}, ${v.project}, ${v.title}, ${v.date}, ${v.time ?? null}, ${db.json(extra as never)}, ${ctx.user.id})
+    ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, date = excluded.date,
+      time = excluded.time, extra = excluded.extra
+    WHERE events.workspace_id = ${ctx.workspaceId}`;
+  return v.id;
+}
+
+export async function deleteEvent(db: Db, ctx: Ctx, id: string) {
+  assertWriter(ctx);
+  await db`DELETE FROM events e USING projects p WHERE e.id = ${id} AND e.workspace_id = ${ctx.workspaceId}
+           AND (e.project_id IS NULL OR (p.id = e.project_id AND ${visibleProjects(db, ctx)}))`;
+  await db`DELETE FROM events WHERE id = ${id} AND workspace_id = ${ctx.workspaceId} AND project_id IS NULL`;
+}
+
+/* ================================================================== saved views (own) */
+export const ViewIn = z.object({
+  id: zId,
+  project: zRef,
+  name: z.string().trim().min(1).max(80),
+  type: z.string().max(20).default("list"),
+  filters: z.array(z.unknown()).max(50).default([]),
+});
+
+export async function putView(db: Db, ctx: Ctx, raw: unknown) {
+  const v = ViewIn.parse(raw);
+  const extra = splitExtra(raw, Object.keys(ViewIn.shape));
+  if (v.project) await assertProjectAccess(db, ctx, v.project);
+  const r = await db`
+    INSERT INTO saved_views (id, workspace_id, user_id, project_id, name, type, filters, extra)
+    VALUES (${v.id}, ${ctx.workspaceId}, ${ctx.user.id}, ${v.project}, ${v.name}, ${v.type}, ${db.json(v.filters as never)}, ${db.json(extra as never)})
+    ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id, name = excluded.name, type = excluded.type,
+      filters = excluded.filters, extra = excluded.extra
+    WHERE saved_views.user_id = ${ctx.user.id}
+    RETURNING id`;
+  if (!r.length) throw conflict("That id is already in use");
+  return v.id;
+}
+
+export async function deleteView(db: Db, ctx: Ctx, id: string) {
+  await db`DELETE FROM saved_views WHERE id = ${id} AND user_id = ${ctx.user.id}`;
+}
+
+/* ================================================================== activity (append-only) */
+export const ActivityIn = z.object({
+  id: zId,
+  by: zRef,
+  verb: z.string().trim().min(1).max(80),
+  task: zRef,
+  project: zRef,
+  at: zMs,
+  extra: z.string().max(500).default(""),
+});
+
+export async function putActivity(db: Db, ctx: Ctx, raw: unknown) {
+  const v = ActivityIn.parse(raw);
+  if (v.project) await assertProjectAccess(db, ctx, v.project);
+  const taskId = v.task ? ((await db`SELECT 1 FROM tasks WHERE id = ${v.task} AND workspace_id = ${ctx.workspaceId}`).length ? v.task : null) : null;
+  // The actor is always the caller, whatever the client claims.
+  await logActivity(db, ctx, { id: v.id, verb: v.verb, taskId, projectId: v.project, extra: v.extra, at: toTs(v.at) ?? undefined });
+  return v.id;
+}
+
+/* ================================================================== notifications (own) */
+export const NotifIn = z.object({ id: zId, read: z.boolean().optional() }).passthrough();
+
+export async function putNotification(db: Db, ctx: Ctx, raw: unknown) {
+  const v = NotifIn.parse(raw);
+  if (v.read === undefined) return v.id;
+  await db`UPDATE notifications SET read_at = CASE WHEN ${v.read} THEN coalesce(read_at, now()) ELSE NULL END
+           WHERE id = ${v.id} AND user_id = ${ctx.user.id}`;
+  return v.id;
+}
+
+export async function deleteNotification(db: Db, ctx: Ctx, id: string) {
+  await db`DELETE FROM notifications WHERE id = ${id} AND user_id = ${ctx.user.id}`;
+}
+
+/* ================================================================== workspace + personal settings */
+export const WorkspaceIn = z.object({
+  name: z.string().trim().min(1).max(80),
+  url: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]?$/, "Use lowercase letters, numbers and dashes"),
+  c: zColorHex.optional(),
+  brand: z.boolean().optional(),
+});
+
+export async function updateWorkspace(db: Db, ctx: Ctx, raw: unknown) {
+  assertAdmin(ctx);
+  const v = WorkspaceIn.parse(raw);
+  await db`UPDATE workspaces SET name = ${v.name}, url = ${v.url}, color = coalesce(${v.c ?? null}, color),
+             brand = coalesce(${v.brand ?? null}, brand) WHERE id = ${ctx.workspaceId}`;
+  await auditCtx(db, ctx, "workspace.updated", { type: "workspace", id: ctx.workspaceId }, { name: v.name, url: v.url });
+}
+
+export async function updatePlan(db: Db, ctx: Ctx, raw: unknown) {
+  if (ctx.role !== "owner") throw forbidden("Only the owner can change the plan");
+  const plan = z.enum(["Free", "Team", "Business", "Enterprise"]).parse(raw);
+  await db`UPDATE workspaces SET plan = ${plan} WHERE id = ${ctx.workspaceId}`;
+  await auditCtx(db, ctx, "workspace.plan_changed", { type: "workspace", id: ctx.workspaceId }, { plan });
+}
+
+const PrefsIn = z.record(z.string().max(40), z.unknown()).refine((o) => JSON.stringify(o).length < 16_000, "Preferences too large");
+
+export async function updatePrefs(db: Db, ctx: Ctx, raw: unknown) {
+  const v = PrefsIn.parse(raw);
+  const { name, title, ...rest } = v as Record<string, unknown>;
+  await db`UPDATE users SET prefs = ${db.json(rest as never)},
+             name = coalesce(${typeof name === "string" && name.trim() ? name.trim().slice(0, 120) : null}, name),
+             title = coalesce(${typeof title === "string" ? title.slice(0, 120) : null}, title)
+           WHERE id = ${ctx.user.id}`;
+}
+
+export async function updateNotifPrefs(db: Db, ctx: Ctx, raw: unknown) {
+  const v = z.record(z.string().max(40), z.boolean()).parse(raw);
+  await db`UPDATE users SET notif_prefs = ${db.json(v as never)} WHERE id = ${ctx.user.id}`;
+}
+
+export async function updateRecentSearches(db: Db, ctx: Ctx, raw: unknown) {
+  const v = z.array(z.string().max(200)).max(20).parse(raw);
+  await db`UPDATE users SET recent_searches = ${v} WHERE id = ${ctx.user.id}`;
+}
+
+/** 2FA is never toggled by a data sync: it requires enrollment / re-authentication (see /api/auth/2fa). */
+export async function updateTfa(db: Db, ctx: Ctx, raw: unknown) {
+  const v = z.boolean().parse(raw);
+  const [u] = await db<{ on: boolean }[]>`SELECT totp_enabled_at IS NOT NULL AS on FROM users WHERE id = ${ctx.user.id}`;
+  if (u.on !== v)
+    throw new ApiError(400, "use_2fa_setup", v ? "Set up two-factor authentication with an authenticator app first" : "Turn off two-factor authentication from Security settings (requires a code)");
+}
+
+export async function revokeSession(db: Db, ctx: Ctx, id: string) {
+  await db`UPDATE sessions SET revoked_at = now() WHERE id = ${id} AND user_id = ${ctx.user.id} AND revoked_at IS NULL`;
+  await auditCtx(db, ctx, "auth.session_revoked", { type: "session", id });
+}

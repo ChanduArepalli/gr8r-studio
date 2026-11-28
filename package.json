@@ -5,15 +5,15 @@
   "description": "Gr8r Studio: a calm, structured project management workspace.",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
+    "dev": "bun --bun vite",
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "engines": {
-    "node": ">=18"
+    "bun": ">=1.3"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
@@ -22,5 +22,6 @@
     "lucide": "^0.460.0",
     "prettier": "^3.9.9",
     "vite": "^6.4.4"
-  }
+  },
+  "packageManager": "bun@1.3.14"
 }

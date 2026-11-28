@@ -57,8 +57,14 @@ import './actions/archive.js';
 import { S, D } from './core/store.js';
 import { A } from './actions/actions.js';
 import { ROUTE_NAMES, render, go } from './shell/render.js';
+/* gr8r:api */
+import { handleEmailLinks, openSecurity, requireMfaSetup } from './actions/server.js';
+import { API_ENABLED } from './core/api.js';
+import { boot } from './core/boot.js';
+import { configureSync } from './core/sync.js';
+import { toast } from './ui/toast.js';
 
-(function init() {
+(async function init() {
   document.documentElement.lang = 'en';
   if (!document.getElementById('sr-live')) {
     const l = document.createElement('div');
@@ -67,11 +73,28 @@ import { ROUTE_NAMES, render, go } from './shell/render.js';
     l.setAttribute('aria-live', 'polite');
     document.body.appendChild(l);
   }
-  const h = (location.hash || '').slice(1);
+  const h = (location.hash || '').slice(1).split('?')[0];
   const authRoutes = ['login', 'signup', 'forgot', 'reset', 'verify', 'onboarding'];
   if (authRoutes.includes(h)) S.ui.auth = h;
   else if (h && ROUTE_NAMES[h]) S.ui.route = h;
   else S.ui.route = S.prefs.home || 'home';
+  if (API_ENABLED) {
+    configureSync({ render, toast, openSecurity });
+    S.ui.loading = true;
+    render();
+    await handleEmailLinks();
+    const r = await boot().catch(() => 'local');
+    S.ui.mode = r === 'local' ? 'local' : 'server';
+    S.ui.loading = false;
+    if (r === 'signed-out' && !S.ui.auth) S.ui.auth = 'login';
+    if (r === 'ready' && ['login', 'signup'].includes(S.ui.auth)) S.ui.auth = null;
+    if (r === 'mfa-required') requireMfaSetup();
+    if (r === 'no-workspace') {
+      S.ui.auth = 'onboarding';
+      S.ui.onb = 1;
+    }
+    if (r === 'local') setTimeout(() => toast("Can't reach the server — showing local demo data", { kind: 'err' }), 300);
+  }
   render();
 })();
 

@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.github
+.vercel
+docs
+*.log
+.DS_Store
+.env*
+Dockerfile
+compose.yaml
+.dockerignore
+server
+data
+.env
