@@ -41,7 +41,7 @@ sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')|" .e
 sed -i "s|^ENCRYPTION_KEY=.*|ENCRYPTION_KEY=$(openssl rand -base64 32)|" .env
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env
 sed -i "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$(openssl rand -hex 24)|" .env
-nano .env        # DOMAIN, APP_URL, ACME_EMAIL, storage, mail webhook
+nano .env        # DOMAIN, APP_URL, storage, mail webhook
 chmod 600 .env
 ```
 

@@ -131,4 +131,4 @@ docker compose up -d --build  # caddy (HTTPS) → web + api × N, worker, postgr
 
 **Offline demo:** `VITE_API=off bun run dev` runs the original local-only mode on seed data and localStorage. The app also falls back to it automatically when no API is reachable.
 
-See [server/README.md](server/README.md) for the architecture, the permission rules and the REST endpoints.
+Engineering docs (architecture, modules, database, decisions, changelog): [docs/README.md](docs/README.md). See [server/README.md](server/README.md) for the architecture, the permission rules and the REST endpoints.

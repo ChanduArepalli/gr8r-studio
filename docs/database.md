@@ -1,0 +1,73 @@
+# Database (PostgreSQL 19)
+
+Migrations live in `server/db/migrations/`. They are plain SQL, applied in filename order by `server/scripts/migrate.ts`.
+
+- Each migration runs in a transaction.
+- A checksum is stored in `schema_migrations`.
+- A Postgres advisory lock means many replicas can boot at once safely.
+
+Migrations are **forward-only**: never edit an applied file; add a new one.
+
+| File                 | Contents                              |
+| -------------------- | ------------------------------------- |
+| `000_extensions.sql` | `pgcrypto` (random ids)               |
+| `001_init.sql`       | core schema                           |
+| `002_enterprise.sql` | audit, 2FA, SSO, SCIM, policies, jobs |
+
+## Conventions
+
+- **Ids** are short text (`short_id` domain, `^[A-Za-z0-9_-]{1,64}$`), e.g. `t12`, `p1`, `m3`. The SPA generates ids client-side, so they're text rather than UUIDs. Server-generated ids come from `new_id(prefix)`.
+- **Vocabulary mirrors `src/core/constants.js`:**
+  - task status `backlog | todo | progress | review | done`
+  - priority `urgent | high | medium | low | none`
+  - project status `planning | active | risk | hold | complete`
+  - roles `owner | admin | member | guest`
+- **Timestamps** are `timestamptz` in the database and epoch milliseconds in the SPA. **Dates** are `date` in the database and `YYYY-MM-DD` strings in the SPA.
+- **`extra jsonb`** on projects, tasks, subtasks, comments, events and views keeps UI-only fields round-tripping without schema changes.
+
+## Core tables (001)
+
+| Table               | Notes                                                                                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`             | email (citext, unique), bcrypt `password_hash` (NULL for invited/SSO-only users), profile, `prefs`, `notif_prefs`, `recent_searches`                                        |
+| `sessions`          | server-side sessions behind the JWT; `revoked_at`, `expires_at`, `last_used_at`                                                                                             |
+| `auth_tokens`       | sha256 of single-use tokens: verify / reset / invite                                                                                                                        |
+| `workspaces`        | name, unique `url`, colour, plan, `settings jsonb` (security + retention policies, added in 002)                                                                            |
+| `workspace_members` | role, status `active/invited/deactivated`, `team_id`; partial unique index = one owner per workspace                                                                        |
+| `teams`             | per workspace                                                                                                                                                               |
+| `projects`          | key unique per workspace, status, team, lead, dates, `is_private`, milestones jsonb, `position` (projOrder), `task_seq`, `archived_at`                                      |
+| `project_members`   | membership; drives visibility of private projects                                                                                                                           |
+| `tasks`             | key unique per workspace (`WEB-103`), status, priority, assignee, dates, estimate, labels[], deps[], `position`, `completed_at`, `archived_at`, generated `search tsvector` |
+| `subtasks`          | ordered checklist items per task                                                                                                                                            |
+| `favorites`         | per user (project/task); the SPA's `fav` flag                                                                                                                               |
+| `comments`          | body (plain text), `reactions jsonb` `{emoji: [userIds]}`                                                                                                                   |
+| `files`             | metadata; `storage_key` points into blob storage (NULL for metadata-only seed files)                                                                                        |
+| `events`            | calendar events                                                                                                                                                             |
+| `saved_views`       | per user                                                                                                                                                                    |
+| `activity`          | append-only feed                                                                                                                                                            |
+| `notifications`     | per recipient                                                                                                                                                               |
+| `invoices`          | read-only billing history                                                                                                                                                   |
+
+### Triggers and invariants
+
+| Trigger                | Effect                                                                                                                        |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `touch_updated_at`     | maintains `updated_at`                                                                                                        |
+| `assign_task_key`      | issues `KEY-<n>` (steps of 3, like the seed) when the client sends no key, and keeps `task_seq` ahead of client-supplied keys |
+| `sync_task_completion` | sets or clears `completed_at` with `status = 'done'`                                                                          |
+
+**Indexes:** board order `(project_id, status, position)`, assignee/due, GIN on labels, full-text `search`, and trigram on title.
+
+## Enterprise tables (002)
+
+| Table / change        | Notes                                                                                                                                                                                                       |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audit_events`        | append-only; an `UPDATE` trigger raises (immutable). Indexed by workspace, actor and action. Retention deletes are allowed                                                                                  |
+| `users` +             | `totp_secret_enc` and `totp_pending_enc` (AES-GCM), `totp_enabled_at`, `totp_last_step` (replay guard), `recovery_codes[]` (sha256), `deleted_at` (GDPR erasure). The old UI-only `tfa_enabled` was dropped |
+| `workspace_members` + | `external_id` (SCIM), `provisioned_by`                                                                                                                                                                      |
+| `teams` +             | `external_id` (SCIM groups)                                                                                                                                                                                 |
+| `sso_connections`     | type `oidc/saml`, `domains citext[]`, `enabled`, `enforce`, `jit`, `default_role`, OIDC issuer/client/secret (encrypted), SAML entry point/issuer/cert                                                      |
+| `identities`          | (connection, subject) → user                                                                                                                                                                                |
+| `scim_tokens`         | sha256 hash + display prefix; revocable                                                                                                                                                                     |
+| `job_runs`            | worker bookkeeping: last run, last error, stats                                                                                                                                                             |
+| `blob_deletions`      | tombstones for storage deletes, retried by the worker                                                                                                                                                       |

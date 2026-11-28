@@ -1,7 +1,6 @@
 # Edge proxy. DOMAIN=projects.example.com gets a Let's Encrypt certificate automatically
-# (ports 80/443 must be reachable). DOMAIN=localhost uses Caddy's internal CA for testing.
+# (ports 80/443 must be reachable). DOMAIN=localhost uses Caddy's internal CA; DOMAIN=:80 serves plain HTTP (local only).
 {
-	email {$ACME_EMAIL}
 	servers {
 		trusted_proxies static private_ranges
 	}
