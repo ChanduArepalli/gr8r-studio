@@ -336,7 +336,7 @@ async function main() {
   const [{ n: oldLeft }] = await pg`SELECT count(*)::int AS n FROM notifications WHERE text = 'ancient'`;
   ok(oldLeft === 0, "worker applied the 7-day notification retention");
   const runs = await pg`SELECT name, last_error FROM job_runs`;
-  ok(runs.length === 4 && runs.every((j) => !j.last_error), "all worker jobs recorded as successful");
+  ok(runs.length === 5 && runs.every((j) => !j.last_error), "all 5 worker jobs recorded as successful", runs);
 
   await pg.end();
   idp.close();

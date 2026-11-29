@@ -213,6 +213,7 @@ async function main() {
                       ${m.last == null ? null : minsAgo(m.last)}, ${m.status === "active" ? new Date() : null},
                       ${q.json(notifPrefs)}, ${m.id === "m1" ? ["homepage", "Sarah", "wireframes"] : []})`;
 
+    await q`UPDATE users SET is_super_admin = true WHERE id = 'm1'`;
     await q`INSERT INTO workspaces (id, name, url, color, brand, plan, created_by) VALUES
             ('w1', 'Gr8r Studio', 'gr8rstudio', '#1D1C1A', true, 'Team', 'm1'),
             ('w2', 'Personal', 'personal-tanjim', '#3D8E5F', false, 'Free', 'm1'),

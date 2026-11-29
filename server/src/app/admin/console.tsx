@@ -1,10 +1,12 @@
 "use client";
-/* gr8r studio — enterprise admin console (same-origin, uses the gr8r_session cookie). */
+/* Enterprise admin console (same-origin, uses the session cookie). Branding comes from /api/branding. */
 import { useCallback, useEffect, useState } from "react";
+import { Branding, EmailSettings, GeneralSettings, Integrations, PlatformAudit, PlatformOverview, PlatformUsers, StorageSettings } from "./platform";
 
 type Ws = { id: string; name: string; role: string };
-type Me = { user: { id: string; name: string; email: string }; workspaces: Ws[] };
-type Tab = "security" | "account" | "sso" | "scim" | "policies" | "audit" | "data";
+type Me = { user: { id: string; name: string; email: string; isSuperAdmin?: boolean }; workspaces: Ws[] };
+type Brand = { productName: string; companyName: string; copyright: string; primaryColor: string; logoUrl: string; faviconUrl: string };
+type Tab = "security" | "account" | "sso" | "scim" | "policies" | "audit" | "data" | "p-overview" | "p-branding" | "p-email" | "p-storage" | "p-integrations" | "p-general" | "p-users" | "p-audit";
 
 function useApi(ws: string | null) {
   return useCallback(
@@ -28,6 +30,17 @@ export default function Console() {
   const [ws, setWs] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("security");
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
+  const [brand, setBrand] = useState<Brand | null>(null);
+  const loadBrand = () =>
+    fetch("/api/branding", { cache: "no-store" }).then((r) => r.json()).then((b: Brand) => {
+      setBrand(b);
+      document.title = `Admin · ${b.productName}`;
+      document.documentElement.style.setProperty("--accent", b.primaryColor);
+      let link = document.querySelector<HTMLLinkElement>("link[rel=icon]");
+      if (!link) { link = document.createElement("link"); link.rel = "icon"; document.head.appendChild(link); }
+      link.href = b.faviconUrl;
+    }).catch(() => {});
+  useEffect(() => { loadBrand(); }, []);
   const say = (t: string, err = false) => {
     setMsg({ t, err });
     setTimeout(() => setMsg(null), 4000);
@@ -51,7 +64,7 @@ export default function Console() {
     return (
       <div style={{ padding: 60, textAlign: "center" }}>
         <h1>Sign in required</h1>
-        <p className="sub">Sign in to gr8r studio first, then come back to the admin console.</p>
+        <p className="sub">Sign in to {brand?.productName ?? "the app"} first, then come back to the admin console.</p>
         <a className="btn pri" href="/#login">Go to sign in</a>
       </div>
     );
@@ -73,7 +86,10 @@ export default function Console() {
   return (
     <div className="adm">
       <aside>
-        <div className="brand"><i />gr8r studio</div>
+        <div className="brand">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {brand ? <img src={brand.logoUrl} alt={brand.productName} style={{ maxHeight: 28, maxWidth: 190 }} /> : <i />}
+        </div>
         {me.workspaces.length > 0 && (
           <select value={ws ?? ""} onChange={(e) => { setWs(e.target.value); localStorage.setItem("gr8r.ws", e.target.value); }} style={{ marginBottom: 8 }}>
             {me.workspaces.map((w) => <option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}
@@ -84,6 +100,15 @@ export default function Console() {
           {items.slice(0, 2).map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
           {admin && <div className="sec">Workspace admin</div>}
           {items.slice(2).filter((i) => i[2]).map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+          {me.user.isSuperAdmin && (
+            <>
+              <div className="sec">Platform · super admin</div>
+              {([["p-overview", "Overview"], ["p-branding", "Branding"], ["p-email", "Email (SMTP)"], ["p-storage", "File storage"], ["p-integrations", "Integrations"],
+                ["p-general", "Sign-up & access"], ["p-users", "Users & super admins"], ["p-audit", "Platform audit log"]] as [Tab, string][]).map(([k, l]) => (
+                <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>
+              ))}
+            </>
+          )}
           <div className="sec" />
           <button onClick={() => (location.href = "/")}>← Back to the app</button>
         </nav>
@@ -96,6 +121,19 @@ export default function Console() {
         {tab === "policies" && admin && <PoliciesTab {...props} />}
         {tab === "audit" && admin && <Audit {...props} />}
         {tab === "data" && admin && <DataTab {...props} />}
+        {me.user.isSuperAdmin && (
+          <>
+            {tab === "p-overview" && <PlatformOverview say={say} />}
+            {tab === "p-branding" && <Branding say={say} onChange={loadBrand} />}
+            {tab === "p-email" && <EmailSettings say={say} me={me.user.email} />}
+            {tab === "p-storage" && <StorageSettings say={say} />}
+            {tab === "p-integrations" && <Integrations say={say} />}
+            {tab === "p-general" && <GeneralSettings say={say} />}
+            {tab === "p-users" && <PlatformUsers say={say} meId={me.user.id} />}
+            {tab === "p-audit" && <PlatformAudit say={say} />}
+          </>
+        )}
+        {brand && <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 32 }}>{brand.copyright}</p>}
       </main>
       {msg && <div className={"msg" + (msg.err ? " err" : "")}>{msg.t}</div>}
     </div>

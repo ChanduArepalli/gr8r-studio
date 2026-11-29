@@ -14,7 +14,7 @@ export const POST = route(async (req: NextRequest) => {
   const [u] = await sql()<{ id: string }[]>`SELECT id FROM users WHERE email = ${email} AND password_hash IS NOT NULL`;
   if (u) {
     const token = await issueToken(sql(), u.id, "reset", 2);
-    await sendMail({ to: email, subject: "Reset your gr8r studio password", text: "Reset your password", link: `${appUrl()}/#reset?token=${token}` });
+    await sendMail({ to: email, subject: "Reset your password", text: "We received a request to reset your password. The link expires in 2 hours. If you didn't ask for this, you can ignore this email.", linkLabel: "Choose a new password", link: `${appUrl()}/#reset?token=${token}` });
   }
   return json({ ok: true });
 });

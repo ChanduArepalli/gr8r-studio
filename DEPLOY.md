@@ -117,6 +117,25 @@ Docker replaces API replicas one by one. Caddy retries on another replica during
 - **Point-in-time recovery:** for RPO under 24 h, use a managed Postgres with PITR, or add WAL archiving (pgBackRest or WAL-G) to the `db` service.
 - **Test restores** every quarter on a scratch VM.
 
+## Platform administration (super admin)
+
+Branding, email, storage credentials, integrations and the sign-up policy are managed in the app, not in `.env`. They're under **`https://$DOMAIN/admin` → Platform**, which only super admins see.
+
+- **Who is super admin:**
+  - The **first account** created on a fresh installation becomes super admin.
+  - Addresses in `SUPERADMIN_EMAILS` are promoted when they sign in.
+  - Existing super admins can grant or revoke it under **Users & super admins**.
+- **Branding:**
+  - company name (default **Avengers**), product name (default **Avengers Portal**), copyright (`{year}` supported), colour, support/terms/privacy links
+  - logo, dark logo, icon and favicon uploads
+  - used across the app, sign-in pages, emails and authenticator apps
+- **Email:** SMTP (SES, SendGrid, Postmark, Microsoft 365, Google Workspace, any server), a webhook, or log only. Use **Send test email** after saving.
+- **File storage:** `env` (the `STORAGE_DRIVER` below), a local folder, or S3-compatible. **Test connection** writes, reads and deletes a probe object.
+- **Integrations:** Slack incoming webhook, plus outbound webhooks signed with `X-Signature: sha256=HMAC(secret, body)`.
+- **Sign-up & access:** open or invite-only, allowed email domains, announcement banner.
+
+Secrets entered there are encrypted with `ENCRYPTION_KEY` and can't be read back, only replaced. **Back up `ENCRYPTION_KEY`.**
+
 ## Single sign-on
 
 As a workspace owner or admin, open **`https://$DOMAIN/admin` → Single sign-on**. Connections are routed by email domain. "Require SSO" blocks password sign-in for those domains; the workspace owner keeps break-glass password access.

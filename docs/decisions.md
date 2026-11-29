@@ -32,9 +32,16 @@ Each entry: the decision, why, and what it costs. Add new entries at the bottom.
 
 13. **JSON columns are never key-transformed.** The DB driver camelCases column names only. An early version also camelCased JSON keys, which broke `notifPrefs` (`email_mention`); a regression test guards this.
 
+14. **Super admin controls the platform; `.env` keeps only bootstrap secrets.** Branding, SMTP, storage credentials, integrations and the sign-up policy are runtime settings in Postgres, editable in the console without redeploying. Secrets are encrypted with `ENCRYPTION_KEY` and write-only through the API. Environment values remain fallbacks. The first account on a fresh installation becomes super admin, so there's never an unowned installation.
+
+15. **Default brand is Avengers Portal (company Avengers).** Generated artwork (an "A" monogram in the brand colour) is used until real logos are uploaded. Internal identifiers (repo, cookie names, Docker project `gr8r-studio`) are unchanged, so existing deployments and data are unaffected.
+
+16. **Integrations are driven by the activity feed with a cursor.** Delivery is at-least-once per attempt cycle, idempotent via `X-Delivery`, and never includes private projects. The cursor is full-precision text (see changelog 2026-11-29).
+
 ## Known limitations
 
-- **Email:** no mail provider is bundled. `MAIL_WEBHOOK_URL` relays messages; otherwise links are logged.
+- **Email** needs an SMTP server or webhook set by a super admin (Platform → Email); until then, links are only logged.
+- **Switching storage drivers** applies to new uploads; existing files must be copied across (DEPLOY.md).
 - **Real-time** is a signal plus a full state reload (fine for typical workspaces; very large workspaces would want delta payloads).
 - **SAML:** a full sign-in with a real identity provider hasn't been tested; unsigned or forged responses are tested and rejected.
 - **Point-in-time recovery:** nightly `pg_dump` only. Use managed Postgres or WAL archiving if you need a recovery point objective under 24 hours.

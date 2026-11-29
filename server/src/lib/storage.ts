@@ -28,6 +28,8 @@ export interface Driver {
 
 const KEY_RE = /^[a-z0-9]{2}\/[A-Za-z0-9_-]{20,}$/;
 
+type S3Config = { bucket: string; region: string; endpoint?: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string; prefix: string; sse: string };
+
 function localDriver(): Driver {
   const root = path.resolve(/*turbopackIgnore: true*/ process.env.UPLOAD_DIR ?? "./uploads");
   const p = (key: string) => {
@@ -58,17 +60,15 @@ function localDriver(): Driver {
   };
 }
 
-function s3Driver(): Driver {
-  const bucket = process.env.S3_BUCKET;
-  if (!bucket) throw new Error("S3_BUCKET is required when STORAGE_DRIVER=s3");
-  const prefix = (process.env.S3_PREFIX ?? "").replace(/^\/|\/$/g, "");
+function s3Driver(c: S3Config): Driver {
+  const bucket = c.bucket;
+  if (!bucket) throw new Error("S3 bucket is not configured");
+  const prefix = c.prefix.replace(/^\/|\/$/g, "");
   const client = new S3Client({
-    region: process.env.S3_REGION ?? "us-east-1",
-    endpoint: process.env.S3_ENDPOINT || undefined,
-    forcePathStyle: process.env.S3_FORCE_PATH_STYLE === "true",
-    credentials: process.env.S3_ACCESS_KEY_ID
-      ? { accessKeyId: process.env.S3_ACCESS_KEY_ID, secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "" }
-      : undefined, // fall back to the default chain (instance profile, env, ...)
+    region: c.region || "us-east-1",
+    endpoint: c.endpoint || undefined,
+    forcePathStyle: c.forcePathStyle,
+    credentials: c.accessKeyId ? { accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey ?? "" } : undefined, // else default chain (instance role)
   });
   const k = (key: string) => {
     if (!KEY_RE.test(key)) throw new Error("bad storage key");
@@ -79,7 +79,7 @@ function s3Driver(): Driver {
     async put(key, data, contentType) {
       await client.send(new PutObjectCommand({
         Bucket: bucket, Key: k(key), Body: data, ContentType: contentType,
-        ServerSideEncryption: process.env.S3_SSE === "none" ? undefined : (process.env.S3_SSE as "AES256" | "aws:kms") || undefined,
+        ServerSideEncryption: (c.sse as "AES256" | "aws:kms") || undefined,
       }));
     },
     async get(key) {
@@ -95,24 +95,48 @@ function s3Driver(): Driver {
   };
 }
 
-const g = globalThis as unknown as { __gr8rStorage?: Driver };
-export function storage(): Driver {
-  if (!g.__gr8rStorage) g.__gr8rStorage = (process.env.STORAGE_DRIVER ?? "local") === "s3" ? s3Driver() : localDriver();
-  return g.__gr8rStorage;
+/**
+ * Active driver. Configured by super admins in Platform → Storage; "env" (the default) falls back
+ * to STORAGE_DRIVER / S3_* environment variables. Rebuilt whenever the configuration changes.
+ */
+const g = globalThis as unknown as { __gr8rStorage?: { key: string; d: Driver } };
+export async function storage(): Promise<Driver> {
+  const { platform, secret } = await import("./platform");
+  const st = (await platform()).settings.storage;
+  let cfg: { driver: "local" | "s3"; s3?: S3Config };
+  if (st.driver === "env") {
+    cfg = (process.env.STORAGE_DRIVER ?? "local") === "s3"
+      ? { driver: "s3", s3: { bucket: process.env.S3_BUCKET ?? "", region: process.env.S3_REGION ?? "us-east-1", endpoint: process.env.S3_ENDPOINT || undefined,
+          forcePathStyle: process.env.S3_FORCE_PATH_STYLE === "true", accessKeyId: process.env.S3_ACCESS_KEY_ID || undefined,
+          secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || undefined, prefix: process.env.S3_PREFIX ?? "", sse: process.env.S3_SSE === "none" ? "" : process.env.S3_SSE ?? "" } }
+      : { driver: "local" };
+  } else if (st.driver === "s3") {
+    cfg = { driver: "s3", s3: { bucket: st.s3Bucket, region: st.s3Region, endpoint: st.s3Endpoint || undefined, forcePathStyle: st.s3ForcePathStyle,
+      accessKeyId: st.s3AccessKeyId || undefined, secretAccessKey: (await secret("storage", "s3SecretAccessKey")) || undefined, prefix: st.s3Prefix, sse: st.s3Sse } };
+  } else cfg = { driver: "local" };
+  const key = JSON.stringify(cfg);
+  if (g.__gr8rStorage?.key !== key) g.__gr8rStorage = { key, d: cfg.driver === "s3" ? s3Driver(cfg.s3!) : localDriver() };
+  return g.__gr8rStorage.d;
 }
+
+/** Builds a driver from explicit settings without activating it (for "Test connection"). */
+export function driverFor(cfg: { driver: "local" } | { driver: "s3"; s3: S3Config }) {
+  return cfg.driver === "s3" ? s3Driver(cfg.s3) : localDriver();
+}
+export type { S3Config };
 
 export async function putBlob(data: Uint8Array, contentType = "application/octet-stream"): Promise<Blob> {
   const id = randomBytes(18).toString("base64url");
   const key = `${id.slice(0, 2).toLowerCase().replace(/[^a-z0-9]/g, "0")}/${id}`;
-  await storage().put(key, data, contentType);
+  await (await storage()).put(key, data, contentType);
   return { key, sha256: createHash("sha256").update(data).digest("hex") };
 }
-export const readBlob = (key: string) => storage().get(key);
+export const readBlob = async (key: string) => (await storage()).get(key);
 
 /** Deletes now; if that fails, leaves a tombstone for the worker to retry. */
 export async function deleteBlob(key: string) {
   try {
-    await storage().del(key);
+    await (await storage()).del(key);
   } catch {
     const { sql } = await import("./db");
     await sql()`INSERT INTO blob_deletions (storage_key) VALUES (${key}) ON CONFLICT DO NOTHING`.catch(() => {});

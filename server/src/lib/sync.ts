@@ -9,6 +9,7 @@ import type { Ctx } from "./access";
 import { ApiError } from "./errors";
 import * as d from "./domain";
 import { sendMail, appUrl } from "./mailer";
+import { branding } from "./platform";
 
 const COLLECTIONS = ["teams", "members", "projects", "tasks", "comments", "files", "events", "savedViews", "activity", "notifs", "sessions"] as const;
 const SCALARS = ["ws", "plan", "projOrder", "recentSearches", "tfa", "notifPrefs", "prefs"] as const;
@@ -75,7 +76,8 @@ export async function applySync(t: Tx, ctx: Ctx, ops: SyncOp[]): Promise<Result>
               const email = String(v.email).toLowerCase();
               const link = `${appUrl()}/#accept-invite?token=${r.inviteToken}`;
               res.invites.push({ id: r.id, email, link });
-              await sendMail({ to: email, subject: `${ctx.user.name} invited you to gr8r studio`, text: `Join the workspace: ${link}`, link });
+              const b = await branding();
+              await sendMail({ to: email, subject: `${ctx.user.name} invited you to ${b.productName}`, text: `${ctx.user.name} invited you to collaborate in ${b.productName}.`, linkLabel: "Accept invitation", link });
             }
             return;
           }

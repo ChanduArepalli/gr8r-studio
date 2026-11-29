@@ -1,3 +1,4 @@
+import { loadBranding } from './core/brand.js'; /* gr8r:brand */
 /* =====================================================================
    ENTRY: styles, then every module in dependency order (several register
    global listeners or add handlers to the action table when they load), then boot.
@@ -78,6 +79,7 @@ import { toast } from './ui/toast.js';
   if (authRoutes.includes(h)) S.ui.auth = h;
   else if (h && ROUTE_NAMES[h]) S.ui.route = h;
   else S.ui.route = S.prefs.home || 'home';
+  await loadBranding();
   if (API_ENABLED) {
     configureSync({ render, toast, openSecurity });
     S.ui.loading = true;

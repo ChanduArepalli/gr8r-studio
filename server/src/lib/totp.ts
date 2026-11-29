@@ -62,7 +62,7 @@ export function newSecret() {
 }
 
 export async function enrollment(email: string, secret: string) {
-  const issuer = process.env.TOTP_ISSUER ?? "gr8r studio";
+  const issuer = process.env.TOTP_ISSUER || (await (await import("./platform")).branding()).productName;
   const url = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(email)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
   const qrSvg = await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" });
   return { secret, otpauthUrl: url, qrDataUrl: `data:image/svg+xml;base64,${Buffer.from(qrSvg).toString("base64")}` };

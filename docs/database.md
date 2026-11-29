@@ -8,11 +8,12 @@ Migrations live in `server/db/migrations/`. They are plain SQL, applied in filen
 
 Migrations are **forward-only**: never edit an applied file; add a new one.
 
-| File                 | Contents                              |
-| -------------------- | ------------------------------------- |
-| `000_extensions.sql` | `pgcrypto` (random ids)               |
-| `001_init.sql`       | core schema                           |
-| `002_enterprise.sql` | audit, 2FA, SSO, SCIM, policies, jobs |
+| File                 | Contents                                                              |
+| -------------------- | --------------------------------------------------------------------- |
+| `000_extensions.sql` | `pgcrypto` (random ids)                                               |
+| `001_init.sql`       | core schema                                                           |
+| `002_enterprise.sql` | audit, 2FA, SSO, SCIM, policies, jobs                                 |
+| `003_platform.sql`   | super admins, platform settings, brand assets, integration deliveries |
 
 ## Conventions
 
@@ -71,3 +72,12 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `scim_tokens`         | sha256 hash + display prefix; revocable                                                                                                                                                                     |
 | `job_runs`            | worker bookkeeping: last run, last error, stats                                                                                                                                                             |
 | `blob_deletions`      | tombstones for storage deletes, retried by the worker                                                                                                                                                       |
+
+## Platform tables (003)
+
+| Table / change           | Notes                                                                                                                                                                  |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users` +                | `is_super_admin`: platform-wide administration. Bootstrap: first account, or `SUPERADMIN_EMAILS`. The last super admin can't be removed                                |
+| `platform_settings`      | one row per group (`branding`, `email`, `storage`, `integrations`, `general`): `value` jsonb (validated by zod), `secrets` jsonb of AES-256-GCM ciphertexts, `version` |
+| `platform_assets`        | `logo`, `logo_dark`, `icon`, `favicon` as bytea (max 1 MB), mime type, sha256 (used as ETag/cache key)                                                                 |
+| `integration_deliveries` | Slack/webhook delivery log: target, event, HTTP status, error, duration                                                                                                |

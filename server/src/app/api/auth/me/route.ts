@@ -7,11 +7,11 @@ import { Name } from "@/lib/schemas";
 
 export const GET = route(async (req: NextRequest) => {
   const a = await requireAuth(req);
-  const [u] = await sql()`SELECT email_verified_at FROM users WHERE id = ${a.user.id}`;
+  const [u] = await sql()`SELECT email_verified_at, is_super_admin FROM users WHERE id = ${a.user.id}`;
   const workspaces = await sql()`
     SELECT w.id, w.name, w.url, w.color AS c, w.plan, w.brand, m.role FROM workspace_members m
     JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ${a.user.id} AND m.status = 'active' ORDER BY m.joined_at`;
-  return json({ user: { ...a.user, emailVerified: !!u.emailVerifiedAt }, workspaces });
+  return json({ user: { ...a.user, emailVerified: !!u.emailVerifiedAt, isSuperAdmin: u.isSuperAdmin }, workspaces });
 });
 
 const Patch = z.object({

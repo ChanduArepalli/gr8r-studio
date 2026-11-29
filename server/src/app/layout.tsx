@@ -1,4 +1,4 @@
-export const metadata = { title: "gr8r studio API" };
+export const metadata = { title: "API" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

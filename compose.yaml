@@ -42,7 +42,8 @@ x-app-env: &app-env
   RATE_LOGIN_PER_IP: ${RATE_LOGIN_PER_IP:-300}
   LOG_LEVEL: ${LOG_LEVEL:-info}
   METRICS_TOKEN: ${METRICS_TOKEN:-}
-  TOTP_ISSUER: ${TOTP_ISSUER:-gr8r studio}
+  TOTP_ISSUER: ${TOTP_ISSUER:-} # empty = product name from branding (gr8r:brand)
+  SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
   MAIL_WEBHOOK_URL: ${MAIL_WEBHOOK_URL:-}
   MAIL_WEBHOOK_TOKEN: ${MAIL_WEBHOOK_TOKEN:-}
   # --- media storage

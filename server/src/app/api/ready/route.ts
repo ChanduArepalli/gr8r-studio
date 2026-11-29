@@ -23,7 +23,7 @@ export const GET = route(async () => {
       if (r.n < 3) throw new Error("pending migrations");
     }),
     redis() ? run("redis", () => redis()!.ping()) : Promise.resolve((checks.redis = "disabled")),
-    run(`storage:${storage().name}`, () => storage().check()),
+    storage().then((d) => run(`storage:${d.name}`, () => d.check())).catch((e) => void (checks.storage = (e as Error).message)),
   ]);
   const ok = Object.values(checks).every((v) => v === "ok" || v === "disabled");
   return json({ ok, checks, version: process.env.APP_VERSION ?? "dev" }, ok ? 200 : 503);

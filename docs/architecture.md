@@ -36,6 +36,7 @@ backup  ─ nightly pg_dump into a VM folder
 | `core/store.js`                               | changed          | `S` state; `save()` now calls `hooks.afterSave` (sync). With the API on, workspace data no longer goes to localStorage; only UI preferences do                                                                                                        |
 | `core/api.js`                                 | **new**          | fetch client: same-origin `/api`, `x-workspace-id` header, `ApiError`, endpoints (`Auth`, `Workspaces`, `State`), XHR upload with progress                                                                                                            |
 | `core/sync.js`                                | **new**          | diff-based sync of `S.data` ↔ server; rejected ops trigger a reload; SSE real-time with polling fallback; offline retry with backoff; routes 2FA toggles to enrollment                                                                                |
+| `core/brand.js`                               | **new**          | `BRAND` (Avengers Portal defaults), `loadBranding()` from `/api/branding`; logo, mark, footer, title, favicon and banner                                                                                                                              |
 | `core/boot.js`                                | **new**          | decides the mode at start-up: `ready` / `signed-out` / `no-workspace` / `mfa-required` / `local` (offline demo fallback)                                                                                                                              |
 | `actions/server.js`                           | **new**          | server-backed versions of: login (+ 2FA code dialog), signup, forgot/reset, accept-invite, sign-out, workspace switch, onboarding finish, SSO buttons, real uploads, email-link handling (`#verify`, `#reset`, `#accept-invite`, `#login?sso_error=`) |
 | `actions/actions.js`                          | changed (1 line) | `handleFiles()` defers to `hooks.upload` when the API is on                                                                                                                                                                                           |
@@ -84,6 +85,15 @@ All original handlers are kept. `VITE_API=off`, or an unreachable API, falls bac
 | `storage.ts`               | blob drivers: `local` (VM folder) or `s3` (AWS / MinIO / R2 / Wasabi); failed deletes leave tombstones for the worker                            |
 | `logger.ts`, `metrics.ts`  | pino JSON logs with request ids; Prometheus registry and counters                                                                                |
 
+### Platform administration (`lib/`)
+
+| Module            | Role                                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `platform.ts`     | super-admin settings: branding, email, storage, integrations and general groups; encrypted write-only secrets; cache plus Redis invalidation; `requireSuperAdmin`; first-account bootstrap |
+| `mailer.ts`       | SMTP (nodemailer), webhook or log delivery; branded HTML                                                                                                                                   |
+| `integrations.ts` | Slack and signed webhooks fed from the activity feed                                                                                                                                       |
+| `brand-assets.ts` | generated default logo and icon; SVG safety check                                                                                                                                          |
+
 ### Routes (`app/api/`)
 
 - **auth**: `register`, `login`, `logout`, `me` (GET/PATCH/DELETE = erasure), `verify`, `forgot`, `reset`, `accept-invite`, `password`, `sessions`
@@ -95,6 +105,8 @@ All original handlers are kept. `VITE_API=off`, or an unreachable API, falls bac
 - **me/export** (GDPR), **scim/v2** (`Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`)
 - **realtime** (SSE), **health**, **ready**, **metrics**
 - **`app/admin/`**: the enterprise admin console (React client page): 2FA, privacy, SSO, SCIM, policies, audit log, export
+- **`app/admin/platform.tsx`**: the super-admin Platform section (overview, branding, email, storage, integrations, sign-up, users, platform audit)
+- **branding** (public), **platform/** (super admin): settings, assets, tests, overview, users, workspaces, audit
 
 ### Scripts (`server/scripts/`)
 

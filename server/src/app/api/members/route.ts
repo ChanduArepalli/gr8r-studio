@@ -8,6 +8,7 @@ import { membersQuery, toMember } from "@/lib/model";
 import { putMember } from "@/lib/domain";
 import { genId } from "@/lib/resources";
 import { sendMail, appUrl } from "@/lib/mailer";
+import { branding } from "@/lib/platform";
 
 export const GET = route(async (req: NextRequest) => {
   const ctx = await requireWorkspace(req);
@@ -31,6 +32,9 @@ export const POST = route(async (req: NextRequest) => {
     return { ...r, inviter: ctx.user.name };
   }, "admin");
   const link = out.inviteToken ? `${appUrl()}/#accept-invite?token=${out.inviteToken}` : null;
-  if (link) await sendMail({ to: v.email, subject: `${out.inviter} invited you to gr8r studio`, text: `Join: ${link}`, link });
+  if (link) {
+    const b = await branding();
+    await sendMail({ to: v.email, subject: `${out.inviter} invited you to ${b.productName}`, text: `${out.inviter} invited you to collaborate in ${b.productName}.`, linkLabel: "Accept invitation", link });
+  }
   return json({ id: out.id, inviteLink: link }, 201);
 });

@@ -15,6 +15,15 @@ Next.js 16 (App Router route handlers) on **PostgreSQL 19**. It persists everyth
 - media storage on a local VM folder or any S3-compatible service
 - an admin console at `/admin`
 
+**Platform administration (super admin):**
+- **Branding:** company and product name (default **Avengers Portal**), copyright, colour, logos and favicon.
+- **Email:** SMTP, webhook or log.
+- **File storage:** local folder or S3.
+- **Integrations:** Slack, plus HMAC-signed webhooks.
+- **Sign-up policy.**
+
+All of it is stored in Postgres, with secrets encrypted; see [Platform settings](#platform-settings-super-admin).
+
 Production deployment: see **[../DEPLOY.md](../DEPLOY.md)**.
 
 ```
@@ -25,7 +34,8 @@ server/
 │  ├─ seed.ts            port of the SPA's src/data/seed.js (same ids, relative dates)
 │  ├─ worker.ts          background jobs (advisory-locked): retention, reminders, blob + session cleanup
 │  ├─ smoke.ts           86-check end-to-end test of the core API
-│  └─ enterprise-test.ts 88 checks: 2FA, mock-IdP OIDC round-trip, SAML, SCIM, SSE, audit, GDPR, worker
+│  ├─ enterprise-test.ts 88 checks: 2FA, mock-IdP OIDC round-trip, SAML, SCIM, SSE, audit, GDPR, worker
+│  └─ platform-test.ts   58 checks: super admin, branding + assets, SMTP sink, S3 switch, Slack/webhooks (HMAC), sign-up policy
 ├─ src/
 │  ├─ proxy.ts           CORS, CSRF origin check, security headers (Next 16 "proxy", ex-middleware)
 │  ├─ lib/
@@ -121,6 +131,8 @@ Authenticate with the `gr8r_session` cookie or `Authorization: Bearer <token>` (
 | Admin | `GET/POST /api/admin/sso`, `GET/PATCH/DELETE /api/admin/sso/:id`, `GET/POST /api/admin/scim-tokens`, `DELETE /api/admin/scim-tokens/:id`, `GET/PATCH /api/admin/settings`, `GET /api/admin/audit[?format=csv\|ndjson]`, `GET /api/admin/export` |
 | Privacy | `GET /api/me/export`, `DELETE /api/auth/me` (erasure, re-auth required) |
 | Real-time | `GET /api/realtime` (Server-Sent Events) |
+| Branding (public) | `GET /api/branding`, `GET /api/branding/asset/:logo\|logo_dark\|icon\|favicon` |
+| Platform (super admin) | `GET/PATCH /api/platform/settings/:branding\|email\|storage\|integrations\|general`, `POST/DELETE /api/platform/assets/:name`, `POST /api/platform/email/test`, `POST /api/platform/storage/test`, `POST /api/platform/integrations/test`, `GET /api/platform/overview`, `GET /api/platform/users`, `PATCH /api/platform/users/:id`, `GET /api/platform/workspaces`, `GET /api/platform/audit` |
 | Ops | `GET /api/health`, `GET /api/ready`, `GET /api/metrics` |
 
 ## Configuration
@@ -138,9 +150,35 @@ Authenticate with the `gr8r_session` cookie or `Authorization: Bearer <token>` (
 | `SEED_DEMO` / `SEED_PASSWORD` | false / gr8r-demo-2026! | seed demo data on first boot (container) |
 | `MAIL_WEBHOOK_URL` / `MAIL_WEBHOOK_TOKEN` | — | outgoing mail is POSTed here as JSON; otherwise links are logged (`docker compose logs api \| grep '\[mail\]'`) |
 
+## Platform settings (super admin)
+
+**Super admins** run the whole installation. They are separate from workspace owners and admins, who manage only their own workspace.
+
+**Who becomes super admin:**
+- **First account:** on a fresh installation, the first account created becomes super admin automatically.
+- **By email:** any address listed in `SUPERADMIN_EMAILS` (comma-separated) is promoted when it signs in.
+- **From the console:** existing super admins can grant or revoke it under **Admin → Platform → Users & super admins**. The last super admin can't be removed.
+
+| Group | What it controls | Secrets (encrypted, write-only) |
+|---|---|---|
+| `branding` | company and product name, tagline, copyright (`{year}`), colour, support email, website/terms/privacy URLs; logo, dark logo, icon and favicon uploads (PNG, JPEG, SVG without scripts, WebP, ICO; max 1 MB) | — |
+| `email` | `smtp` / `webhook` / `log`, from name and address, reply-to, SMTP host, port, security and user | SMTP password, webhook token |
+| `storage` | `env` (use `STORAGE_DRIVER`) / `local` / `s3`, plus bucket, region, endpoint, path style, access key id, prefix and SSE | S3 secret access key |
+| `integrations` | Slack on/off and events; outbound webhooks (URL, events) | Slack webhook URL, each webhook's signing secret |
+| `general` | sign-up mode (`env` / `open` / `invite`), allowed sign-up domains, announcement banner | — |
+
+How it behaves:
+- **Caching:** settings are cached for 15 seconds per API replica. Saving publishes a Redis message so every replica reloads immediately.
+- **Environment variables:** these remain fallbacks until a group is saved. Bootstrap secrets (`DATABASE_URL`, `JWT_SECRET`, `ENCRYPTION_KEY`, `REDIS_URL`) always stay in the environment.
+- **Webhook deliveries:**
+  - one JSON POST per activity event
+  - headers `X-Event`, `X-Delivery` (idempotency id) and `X-Signature: sha256=<HMAC-SHA256(secret, raw body)>`
+  - sent by the worker within about 30 seconds, with up to 3 attempts
+  - private-project activity is never sent
+
 ## Notes and limits
 
-- **Email:** no provider is bundled. Point `MAIL_WEBHOOK_URL` at Resend, SES, Postmark or an n8n flow.
+- **Email:** configure SMTP (or a webhook) under Platform → Email. Before that, invite and reset links are logged.
 - **File storage** is local disk. To use S3 or GCS, replace the three functions in `lib/storage.ts`.
 - **Two-factor (`tfa`)** and **billing** are stored and displayed, but no real TOTP or payment provider is wired up.
 - **Real-time:** updates arrive by polling, not websockets.

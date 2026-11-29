@@ -8,6 +8,8 @@
 import postgres from "postgres";
 import pino from "pino";
 import { storage } from "../src/lib/storage";
+import { deliver, pendingEvents } from "../src/lib/integrations";
+import { platform } from "../src/lib/platform";
 
 const log = pino({ base: { service: "gr8r-worker" }, timestamp: pino.stdTimeFunctions.isoTime });
 const url = process.env.DATABASE_URL;
@@ -72,7 +74,7 @@ const jobs: Job[] = [
       let ok = 0, failed = 0;
       for (const r of rows) {
         try {
-          await storage().del(r.storageKey);
+          await (await storage()).del(r.storageKey);
           await sql`DELETE FROM blob_deletions WHERE storage_key = ${r.storageKey}`;
           ok++;
         } catch {
@@ -81,6 +83,23 @@ const jobs: Job[] = [
         }
       }
       return { deleted: ok, failed };
+    },
+  },
+  {
+    // Slack + outbound webhooks for activity (cursor = last delivered activity's (created_at, id))
+    name: "integrations",
+    everyMs: 30_000,
+    lock: 910005,
+    async run() {
+      const cfg = (await platform(sql as never, true)).settings.integrations;
+      const [st] = await sql<{ lastStats: { cursor?: { at: string; id: string } } }[]>`SELECT last_stats FROM job_runs WHERE name = 'integrations'`;
+      const cursor = st?.lastStats?.cursor ?? null;
+      const active = cfg.slackEnabled || cfg.webhooks.some((w) => w.enabled);
+      const events = await pendingEvents(sql as never, cursor);
+      let delivered = 0, failed = 0;
+      if (active) for (const e of events) for (const r of await deliver(sql as never, e)) r.ok ? delivered++ : failed++;
+      const last = events.at(-1);
+      return { events: events.length, delivered, failed, cursor: (last ? { at: last.cursorAt ?? last.at, id: last.id } : cursor ?? { at: new Date().toISOString(), id: "" }) as never };
     },
   },
   {
@@ -132,7 +151,7 @@ async function main() {
   if (once) {
     for (const j of jobs) await runJob(j);
     await sql.end();
-    return;
+    process.exit(0); // close Redis subscriptions opened by the settings cache
   }
   let stopping = false;
   const stop = () => {
@@ -146,6 +165,7 @@ async function main() {
     for (let i = 0; i < 30 && !stopping; i++) await new Promise((r) => setTimeout(r, 1000));
   }
   await sql.end({ timeout: 5 });
+  process.exit(0);
 }
 
 main().catch((e) => {

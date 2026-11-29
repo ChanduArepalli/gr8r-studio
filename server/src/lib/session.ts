@@ -13,6 +13,8 @@ const secret = () => new TextEncoder().encode(process.env.JWT_SECRET ?? "");
 export async function signedIn(req: NextRequest, db: Db, user: { id: string; email: string; name: string }, method: string, extra: Record<string, unknown> = {}) {
   const s = await createSession(db, user.id, req);
   await db`UPDATE users SET last_seen_at = now() WHERE id = ${user.id}`;
+  const listed = (process.env.SUPERADMIN_EMAILS ?? "").toLowerCase().split(/[,\s]+/).filter(Boolean);
+  if (listed.includes(user.email.toLowerCase())) await db`UPDATE users SET is_super_admin = true WHERE id = ${user.id}`;
   await audit(db, { actor: { id: user.id, email: user.email }, action: "auth.login", targetType: "user", targetId: user.id, metadata: { method } });
   counters.logins.inc({ method, result: "ok" });
   const res = json({ user: { id: user.id, name: user.name, email: user.email }, token: s.token, expiresAt: s.expires, ...extra });
