@@ -147,8 +147,10 @@ cmd_install() {
   if [[ -f $ENV_FILE ]]; then say ".env exists — keeping it (secrets unchanged)"; else make_env; fi
   make_dirs
   preflight
-  say "Building images and starting the stack (first build takes a few minutes) …"
-  dc up -d --build
+  say "Building images (first build takes a few minutes) …"
+  dc build
+  say "Starting the stack …"
+  dc up -d
   wait_ready || true
   check_tunnel
   dc ps

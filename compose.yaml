@@ -81,6 +81,7 @@ services:
   web:
     <<: *hardening
     build: .
+    pull_policy: ${PULL_POLICY:-build} # built from this repo; set PULL_POLICY=always to use images pushed to REGISTRY
     image: ${REGISTRY:-gr8r}/web:${APP_VERSION:-latest}
     read_only: true
     tmpfs: ['/tmp', '/var/cache/nginx']
@@ -91,6 +92,7 @@ services:
   migrate:
     image: ${REGISTRY:-gr8r}/api:${APP_VERSION:-latest}
     build: { context: ./server, args: { APP_VERSION: '${APP_VERSION:-latest}' } }
+    pull_policy: ${PULL_POLICY:-build}
     restart: 'no'
     logging: *logging
     depends_on:
@@ -106,6 +108,7 @@ services:
     <<: *hardening
     image: ${REGISTRY:-gr8r}/api:${APP_VERSION:-latest}
     build: { context: ./server, args: { APP_VERSION: '${APP_VERSION:-latest}' } }
+    pull_policy: ${PULL_POLICY:-build}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -126,6 +129,7 @@ services:
     <<: *hardening
     image: ${REGISTRY:-gr8r}/api:${APP_VERSION:-latest}
     build: { context: ./server, args: { APP_VERSION: '${APP_VERSION:-latest}' } }
+    pull_policy: ${PULL_POLICY:-build}
     depends_on:
       migrate: { condition: service_completed_successfully }
     environment:

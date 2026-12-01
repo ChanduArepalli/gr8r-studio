@@ -2,6 +2,12 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Fix: "pull access denied for gr8r/api" on first deploy
+
+- **Cause:** Compose tried to pull the app images (`gr8r/api`, `gr8r/web`) from Docker Hub instead of building them; they exist only when built from this repo.
+- **Fix:** `web`, `migrate`, `api` and `worker` now use `pull_policy: ${PULL_POLICY:-build}`, so they are always built locally. Set `PULL_POLICY=always` to use images pushed to your own `REGISTRY`.
+- `deploy.sh install` now runs `docker compose build` before `up`.
+
 ## 2026-12-01 — Cloudflare Tunnel deployment
 
 - **`compose.yaml`:** a new optional `cloudflared` service (profile `tunnel`, token from `CLOUDFLARE_TUNNEL_TOKEN`). `PUBLISH_IP` lets Caddy's ports bind to `127.0.0.1`.
