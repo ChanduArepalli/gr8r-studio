@@ -4,7 +4,7 @@
 import { esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { PSTAT } from '../core/constants.js';
-import { D, S, canSee, proj, tasksOf } from '../core/store.js';
+import { D, S, canSee, proj, tasksOf, tasksOfAll, topOnly } from '../core/store.js';
 import { avStack, empty, pIcon } from '../ui/helpers.js';
 import { applyView, groupTasks, viewOf, viewToolbar } from '../shell/view-engine.js';
 import { listHtml } from '../components/task-list.js';
@@ -35,7 +35,8 @@ export function pageProject() {
   const views = D().savedViews.filter(v => v.project === p.id);
   let body = '';
   const key = 'p:' + p.id;
-  const ts = tasksOf(p.id);
+  // filter across every task, then fold sub-tasks under their parents (calendar shows them all)
+  const scoped = (type, view) => (type === 'calendar' ? applyView(tasksOfAll(p.id), view) : topOnly(applyView(tasksOfAll(p.id), view)));
   if (tab.startsWith('v:')) {
     const sv = views.find(v => 'v:' + v.id === tab);
     if (!sv) body = page404();
@@ -45,12 +46,12 @@ export function pageProject() {
         viewOf(k);
         S.views[k].filters = JSON.parse(JSON.stringify(sv.filters));
       }
-      body = taskViewBody(sv.type, applyView(ts, viewOf(k)), k, p);
+      body = taskViewBody(sv.type, scoped(sv.type, viewOf(k)), k, p);
     }
   } else if (tab === 'overview') body = projOverview(p);
   else if (tab === 'files') body = filesHtml(p.id);
   else if (tab === 'activity') body = projActivity(p);
-  else body = taskViewBody(tab, applyView(ts, viewOf(key)), key, p);
+  else body = taskViewBody(tab, scoped(tab, viewOf(key)), key, p);
 
   return `<div class="page flush">
     <div class="proj-h">

@@ -239,10 +239,13 @@ async function main() {
                 start_date, due_date, estimate, recur, labels, deps, position, completed_at, created_at)
               VALUES (${x.id}, 'w1', ${x.project}, ${x.key}, ${x.title}, ${x.desc}, ${x.status}, ${x.priority}, ${x.assignee}, 'm1',
                 ${x.start}, ${x.due}, ${x.estimate}, ${x.recur}, ${x.labels}, ${x.deps}, ${x.order}, ${x.completedAt ?? null}, ${x.created})`;
-      for (const [i, s] of x.subtasks.entries())
-        await q`INSERT INTO subtasks (id, task_id, title, done, position) VALUES (${s.id}, ${x.id}, ${s.title}, ${s.done}, ${i})`;
       if (x.fav) await q`INSERT INTO favorites (user_id, entity_type, entity_id) VALUES ('m1', 'task', ${x.id})`;
     }
+    // sub-tasks are tasks under their parent (keys are assigned by the database)
+    for (const x of tasks)
+      for (const [i, s] of x.subtasks.entries())
+        await q`INSERT INTO tasks (id, workspace_id, project_id, parent_id, title, status, created_by, position, created_at)
+                VALUES (${s.id}, 'w1', ${x.project}, ${x.id}, ${s.title}, ${s.done ? "done" : "todo"}, 'm1', ${i}, ${x.created})`;
     // updated_at is maintained by a trigger; set the seed's "last touched" times afterwards
     await q`ALTER TABLE tasks DISABLE TRIGGER tasks_touch`;
     for (const x of tasks) await q`UPDATE tasks SET updated_at = ${x.updated} WHERE id = ${x.id}`;

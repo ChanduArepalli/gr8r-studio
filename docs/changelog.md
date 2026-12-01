@@ -2,6 +2,49 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Nested sub-tasks (every sub-task is a task, up to 5 levels)
+
+Requested: each task can have sub-tasks, and each sub-task its own sub-tasks — as real tasks.
+
+**Decisions** (chosen in the chat):
+
+- Existing checklist sub-tasks are converted.
+- Nesting goes up to 5 levels.
+- Sub-tasks show nested under their parent, and also in My Tasks, Inbox and Calendar for their assignee.
+
+**Database (`006_task_tree.sql`):**
+
+- `tasks.parent_id` and `depth`, with triggers for the tree rules: same project, no loops, at most 5 levels, a moved branch follows its parent and is re-keyed, deletes cascade.
+- The `subtasks` table is converted into child tasks and dropped. Each keeps its title, done → Done, assignee, due date, note (HTML-escaped), order and archived state.
+- Tested on an upgraded database holding real checklist sub-tasks.
+
+**API:**
+
+- Tasks carry `parent` and `depth`.
+- `/api/tasks/:id/subtasks` lists and creates child tasks, and `/…/subtasks/:sid` updates and deletes them. Older clients' `done` flag is still accepted.
+- Archive and restore cover the branch, and a delete removes it.
+- Sync writes a parent before its sub-tasks in the same batch.
+- Tree violations return 400 `invalid_tree` with a clear message.
+
+**Bug fixed (pre-existing):** a database error in one sync op (for example a duplicate value) failed the whole batch at COMMIT, because each op's queries ran on the outer transaction instead of its savepoint. Only the failing op is rejected now.
+
+**App:**
+
+- Boards, lists, timelines and the workspace task list show top-level tasks with a sub-task progress badge.
+- List rows expand into an indented tree, and each sub-task row can be completed, opened and expanded.
+- The drawer has a parent path breadcrumb (deep paths collapse to first … parent) and a **Parent** field with **Move under…** and **No parent**, offering only valid targets.
+- The drawer lists sub-tasks as full tasks with key, due date, assignee and their own progress. "Add sub-task" stops at level 5, with a note saying so.
+- My Tasks, Calendar, Search and workload include assigned sub-tasks, with a "↖ parent" hint.
+- Filters search all tasks, then fold sub-tasks under their parents.
+- Duplicate, repeat and duplicate-project copy the whole branch.
+- The new-task dialog still takes quick sub-tasks, which are created as child tasks.
+- Offline/demo data with checklist sub-tasks is converted on load the same way as the database migration.
+
+**Tests:**
+
+- Core: 101 (was 86). Enterprise: 90. Platform: 132.
+- Browser check: expanding the tree, adding sub-tasks down to level 5, the breadcrumb, server persistence and My Tasks.
+
 ## 2026-12-01 — Fix: database container unhealthy on a Linux server
 
 - **Cause:** `/srv/gr8r/postgres` was created owned by root with mode 750 (by `deploy.sh` and the DEPLOY.md steps). Postgres runs as uid 70 inside the container, couldn't enter the folder, and never initialised, so `db` stayed unhealthy. Docker Desktop on macOS hides this, so the local deploy worked.

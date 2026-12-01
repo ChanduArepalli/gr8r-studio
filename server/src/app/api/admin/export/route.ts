@@ -20,7 +20,6 @@ export const GET = route(async (req: NextRequest) => {
     ["teams", db`SELECT id, name, icon, color, description, created_at FROM teams WHERE workspace_id = ${ws}`],
     ["projects", db`SELECT p.*, coalesce((SELECT array_agg(user_id) FROM project_members WHERE project_id = p.id), '{}') AS members FROM projects p WHERE workspace_id = ${ws}`],
     ["tasks", db`SELECT id, project_id, key, title, description, status, priority, assignee_id, created_by, start_date, due_date, estimate, recur, labels, deps, position, completed_at, archived_at, created_at, updated_at FROM tasks WHERE workspace_id = ${ws} ORDER BY created_at`],
-    ["subtasks", db`SELECT s.* FROM subtasks s JOIN tasks t ON t.id = s.task_id WHERE t.workspace_id = ${ws}`],
     ["comments", db`SELECT c.id, c.task_id, c.author_id, c.body, c.reactions, c.created_at, c.edited_at FROM comments c JOIN tasks t ON t.id = c.task_id WHERE t.workspace_id = ${ws} ORDER BY c.created_at`],
     ["files", db`SELECT id, project_id, task_id, uploaded_by, name, kind, mime_type, size_bytes, sha256, created_at FROM files WHERE workspace_id = ${ws}`],
     ["events", db`SELECT id, project_id, title, date, time, created_at FROM events WHERE workspace_id = ${ws}`],

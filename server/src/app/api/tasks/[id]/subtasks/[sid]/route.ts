@@ -3,30 +3,36 @@ import { z } from "zod";
 import { body, json, route, type RouteCtx } from "@/lib/http";
 import { withCtx } from "@/lib/handlers";
 import { loadTask } from "@/lib/model";
-import { putTask } from "@/lib/domain";
-import { current } from "@/lib/resources";
+import { deleteTask, putTask } from "@/lib/domain";
 import { notFound } from "@/lib/errors";
 
 type P = RouteCtx<{ id: string; sid: string }>;
-type Sub = { id: string } & Record<string, unknown>;
 
+async function child(t: Parameters<typeof loadTask>[0], ctx: Parameters<typeof loadTask>[1], id: string, sid: string) {
+  const s = await loadTask(t, ctx, sid);
+  if (!s || s.parent !== id) throw notFound("Sub-task");
+  return s;
+}
+
+/** Updates a sub-task (any task field; `done: true/false` is accepted from older clients). */
 export const PATCH = route(async (req: NextRequest, { params }: P) => {
   const { id, sid } = await params;
   const patch = await body(req, z.record(z.string(), z.unknown()));
   return json(await withCtx(req, async (t, ctx) => {
-    const cur = await current(t, ctx, "task", id);
-    const subs = cur.subtasks as Sub[];
-    if (!subs.some((s) => s.id === sid)) throw notFound("Subtask");
-    await putTask(t, ctx, { ...cur, subtasks: subs.map((s) => (s.id === sid ? { ...s, ...patch, id: sid } : s)) });
-    return (await loadTask(t, ctx, id))!.subtasks.find((s) => s.id === sid);
+    const cur = await child(t, ctx, id, sid);
+    const { done, ...rest } = patch as { done?: boolean } & Record<string, unknown>;
+    const status = typeof done === "boolean" && rest.status === undefined ? (done ? "done" : cur.status === "done" ? "todo" : cur.status) : rest.status ?? cur.status;
+    await putTask(t, ctx, { ...cur, ...rest, status, id: sid });
+    return loadTask(t, ctx, sid);
   }));
 });
 
+/** Deletes a sub-task and its own sub-tasks. */
 export const DELETE = route(async (req: NextRequest, { params }: P) => {
   const { id, sid } = await params;
   await withCtx(req, async (t, ctx) => {
-    const cur = await current(t, ctx, "task", id);
-    await putTask(t, ctx, { ...cur, subtasks: (cur.subtasks as Sub[]).filter((s) => s.id !== sid) });
+    await child(t, ctx, id, sid);
+    await deleteTask(t, ctx, sid);
   });
   return json({ ok: true });
 });

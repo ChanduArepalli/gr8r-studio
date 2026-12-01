@@ -2,19 +2,20 @@
 import { esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { PR, STATUSES } from '../core/constants.js';
-import { S, commentsOf, pColor, proj } from '../core/store.js';
+import { S, commentsOf, pColor, proj, subStats, task } from '../core/store.js';
 import { av, dueHtml, lbl, prIcon, progBar, stIcon } from '../ui/helpers.js';
 import { fxc } from '../shell/render.js';
 
 export function kcard(t, opt = {}) {
   const cc = commentsOf(t.id).length;
   const ac = t.attachments.length;
-  const sd = t.subtasks.filter(s => s.done).length;
+  const ss = subStats(t);
   const p = proj(t.project);
   return `<div class="kcard ${t.status === 'done' ? 'done' : ''}${fxc('done', t.id)}${fxc('added', t.id)}${fxc('moved', t.id)}" draggable="true" data-drag-card="${t.id}" data-a="openTask" data-id="${t.id}" data-ctx="task" role="button" tabindex="0" aria-label="${esc(t.title)}">
     ${t.labels.length ? `<div class="labels">${t.labels.map(lbl).join('')}</div>` : ''}
+    ${t.parent && task(t.parent) ? `<div class="faint trunc" style="font-size:11px;margin-bottom:3px" data-tip="Sub-task of ${esc(task(t.parent).title)}">${ic('corner-left-up', 11)} ${task(t.parent).key} · ${esc(task(t.parent).title)}</div>` : ''}
     <div class="top">${t.status === 'done' ? `<span class="done-ic" style="margin:2px 7px 0 0;display:inline-flex" aria-label="Done">${stIcon('done', 14)}</span>` : ''}<div class="title">${esc(t.title)}</div></div>
-    ${t.subtasks.length ? `<div class="subp">${ic('list-checks', 12)}<span class="num">${sd}/${t.subtasks.length}</span>${progBar(Math.round((sd / t.subtasks.length) * 100), sd === t.subtasks.length ? 'green' : '')}</div>` : ''}
+    ${ss.n ? `<div class="subp" data-tip="${ss.done} of ${ss.n} sub-tasks done">${ic('list-tree', 12)}<span class="num">${ss.done}/${ss.n}</span>${progBar(ss.pct, ss.pct === 100 ? 'green' : '')}</div>` : ''}
     <div class="meta">
       ${opt.showProj ? `<span class="m" data-tip="${esc(p.name)}"><span class="pdot" style="--c:${pColor(p)}"></span></span>` : ''}
       <span class="key">${t.key}</span>

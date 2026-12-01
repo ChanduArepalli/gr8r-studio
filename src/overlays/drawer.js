@@ -3,14 +3,13 @@
    ===================================================================== */
 import { MOD, TODAY, ago, diffD, esc, fmtDate, parse, relDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
-import { D, S, commentsOf, isOver, mem, pColor, proj, task } from '../core/store.js';
+import { D, MAX_DEPTH, S, ancestors, commentsOf, depthOf, isOver, kids, mem, pColor, proj, subStats, task } from '../core/store.js';
 import { FT, av, filePrev, fileType, fmtComment, lbl, progBar } from '../ui/helpers.js';
 import { fxc } from '../shell/render.js';
 import { cellAssignee, cellDue, cellPrio, cellProject, cellStatus } from '../components/task-list.js';
 import { modalHtml } from './modals.js';
 import { popHtml } from './popovers.js';
 import { paletteHtml } from './palette.js';
-import { subtaskHtml } from '../features/subtasks.js';
 
 export function renderLayer() {
   const u = S.ui;
@@ -27,11 +26,22 @@ export function renderLayer() {
 }
 
 /* ---------------- TASK DRAWER ---------------- */
+/** Parent path; deep paths collapse to first … parent, with the full path on hover. */
+function crumbs(ups) {
+  const btn = a =>
+    `<span class="faint">/</span><button class="pillbtn mono" data-a="openTask" data-id="${a.id}" data-tip="${esc(a.title)}" style="font-size:11.5px;padding:0 6px;color:var(--text-2);white-space:nowrap">${a.key}</button>`;
+  if (ups.length <= 2) return ups.map(btn).join('');
+  const hidden = ups.slice(1, -1);
+  return `${btn(ups[0])}<span class="faint">/</span><span class="faint" style="padding:0 4px" data-tip="${esc(hidden.map(a => `${a.key} ${a.title}`).join(' › '))}" aria-label="${hidden.length} more levels">…</span>${btn(ups.at(-1))}`;
+}
 export function drawerHtml(t) {
   const p = proj(t.project);
   const u = S.ui;
   const cs = commentsOf(t.id);
-  const sd = t.subtasks.filter(s => s.done).length;
+  const subs = kids(t);
+  const ss = subStats(t);
+  const ups0 = ancestors(t);
+  const lvl = depthOf(t);
   const acts = D().activity.filter(a => a.task === t.id);
   const tab = u.drawerTab;
   const prop = (icon, label, val) => `<dt>${ic(icon, 14)}${label}</dt><dd>${val}</dd>`;
@@ -44,11 +54,10 @@ export function drawerHtml(t) {
           )
           .slice(0, 5)
       : [];
-  const sub = u.subOpen && u.subOpen.tid === t.id ? t.subtasks.find(s => s.id === u.subOpen.sid) : null;
   return `<aside class="drawer ${u.drawerFull ? 'full' : ''} ${u.fx.drawer ? 'enter' : ''} ${u.fx.tabs ? 'fx-tabs' : ''}" role="dialog" aria-modal="${u.drawerFull}" aria-labelledby="d-h" tabindex="-1">
-    <h2 class="sr" id="d-h">${sub ? 'Subtask: ' + esc(sub.title) : 'Task: ' + esc(t.title)}</h2>
+    <h2 class="sr" id="d-h">${ups0.length ? 'Sub-task' : 'Task'}: ${esc(t.title)}</h2>
     <div class="drawer-h">
-      <button class="pillbtn" data-a="go" data-r="project" data-id="${p.id}" data-tab="board" style="font-size:12.5px"><span class="pdot" style="--c:${pColor(p)}"></span>${esc(p.name)}</button><span class="faint">/</span><span class="mono faint" style="font-size:11.5px;padding:0 6px">${t.key}</span>
+      <button class="pillbtn" data-a="go" data-r="project" data-id="${p.id}" data-tab="board" style="font-size:12.5px"><span class="pdot" style="--c:${pColor(p)}"></span>${esc(p.name)}</button>${crumbs(ups0)}<span class="faint">/</span><span class="mono faint" style="font-size:11.5px;padding:0 6px;white-space:nowrap">${t.key}</span>
       <span class="sp"></span>
       <button class="btn btn-sm ${t.status === 'done' ? 'btn-secondary' : 'btn-ghost'}" data-a="toggleDone" data-id="${t.id}" style="${t.status === 'done' ? 'color:var(--green)' : ''}">${ic(t.status === 'done' ? 'circle-check' : 'circle', 14)}<span class="hide-m">${t.status === 'done' ? 'Completed' : 'Mark complete'}</span></button>
       <button class="ibtn ibtn-sm" data-a="toggleFavTask" data-id="${t.id}" data-tip="${t.fav ? 'Unfavorite' : 'Favorite'}" aria-pressed="${t.fav}" aria-label="Favorite" style="${t.fav ? 'color:var(--amber)' : ''}">${ic('star', 15)}</button>
@@ -57,10 +66,7 @@ export function drawerHtml(t) {
       <button class="ibtn ibtn-sm" data-a="ctxBtn" data-ctx="task" data-id="${t.id}" aria-label="More">${ic('ellipsis', 15)}</button>
       <button class="ibtn ibtn-sm" data-a="closeDrawer" data-tip="Close  Esc" aria-label="Close">${ic('x', 16)}</button>
     </div>
-    <div class="drawer-b" data-keep="drawer:${t.id}${sub ? ':' + sub.id : ''}">${
-      sub
-        ? subtaskHtml(t, sub)
-        : `
+    <div class="drawer-b" data-keep="drawer:${t.id}">${`
       ${t.status === 'done' ? `<div class="alert ok" style="margin-bottom:12px">${ic('circle-check', 15)}<span>Completed ${t.completedAt ? ago(t.completedAt) : ''}. <button class="link" data-a="toggleDone" data-id="${t.id}">Reopen task</button></span></div>` : isOver(t) ? `<div class="alert danger" style="margin-bottom:12px">${ic('clock-alert', 15)}<span>Overdue by ${-diffD(parse(t.due), TODAY)} day${-diffD(parse(t.due), TODAY) > 1 ? 's' : ''}. <button class="link" data-a="pop" data-pop="date" data-field="due" data-id="${t.id}">Reschedule</button></span></div>` : ''}
       <textarea class="ttl-edit" id="d-title" rows="1" data-autosize data-blur="commitDrawerTitle" data-key-enter="blur" data-id="${t.id}" aria-label="Task title">${esc(t.title)}</textarea>
       <dl class="kv" style="margin-top:12px;${u.drawerFull ? 'grid-template-columns:112px minmax(0,1fr) 112px minmax(0,1fr)' : ''}">
@@ -70,6 +76,7 @@ export function drawerHtml(t) {
         ${prop('calendar', 'Due date', cellDue(t))}
         ${prop('calendar-arrow-up', 'Start date', `<button class="pillbtn ${t.start ? '' : 'empty'}" data-a="pop" data-pop="date" data-field="start" data-id="${t.id}">${ic('calendar', 13)}${t.start ? fmtDate(t.start) : 'Set date'}</button>`)}
         ${prop('folder', 'Project', cellProject(t))}
+        ${prop('git-merge', 'Parent', `<button class="pillbtn ${t.parent ? '' : 'empty'}" data-a="pop" data-pop="parent" data-id="${t.id}">${t.parent && task(t.parent) ? `<span class="mono faint" style="font-size:11px">${task(t.parent).key}</span><span class="trunc" style="max-width:200px">${esc(task(t.parent).title)}</span>` : ic('corner-down-right', 13) + 'Top-level · Move under…'}</button>`)}
         ${prop('tag', 'Labels', `<button class="pillbtn ${t.labels.length ? '' : 'empty'}" data-a="pop" data-pop="labels" data-id="${t.id}" style="flex-wrap:wrap;height:auto;min-height:26px;padding:3px 7px">${t.labels.length ? t.labels.map(lbl).join('') : ic('tag', 13) + 'Add labels'}</button>`)}
         ${prop('repeat', 'Repeat', `<button class="pillbtn ${t.recur ? '' : 'empty'}" data-a="pop" data-pop="recur" data-id="${t.id}">${ic('repeat', 13)}${t.recur || 'Does not repeat'}</button>`)}
         ${prop('timer', 'Estimate', `<button class="pillbtn ${t.estimate ? '' : 'empty'}" data-a="pop" data-pop="estimate" data-id="${t.id}">${ic('timer', 13)}${t.estimate ? esc(t.estimate) : 'Add estimate'}</button>`)}
@@ -91,9 +98,19 @@ export function drawerHtml(t) {
         <div class="rte"><div class="rte-body" id="d-desc" contenteditable="true" data-rte="${t.id}" data-ph="Add a description…" role="textbox" aria-multiline="true" aria-labelledby="d-desc-l">${t.desc}</div></div>
       </div>
 
-      <div class="dsec"><div class="dsec-h"><h3>Subtasks</h3><span class="cnt num">${sd}/${t.subtasks.length}</span>${t.subtasks.length ? `<span style="width:90px;display:flex">${progBar(Math.round((sd / t.subtasks.length) * 100), sd === t.subtasks.length ? 'green' : '')}</span>` : ''}</div>
-        ${t.subtasks.map(s => `<div class="subt ${s.done ? 'done' : ''}${fxc('added', s.id)}${fxc('done', s.id)}"><input type="checkbox" class="check" ${s.done ? 'checked' : ''} data-a="toggleSub" data-id="${t.id}" data-sid="${s.id}" aria-label="${s.done ? 'Reopen' : 'Complete'} subtask ${esc(s.title)}"><button class="s" data-a="openSub" data-id="${t.id}" data-sid="${s.id}">${esc(s.title)}</button>${s.due ? `<span class="due ${!s.done && diffD(parse(s.due), TODAY) < 0 ? 'over' : ''}">${ic('calendar', 12)}${relDate(s.due)}</span>` : ''}${s.assignee ? av(s.assignee, 'sm') : ''}<button class="ibtn ibtn-xs x" data-a="openSub" data-id="${t.id}" data-sid="${s.id}" aria-label="Open subtask details" tabindex="-1">${ic('chevron-right', 14)}</button></div>`).join('')}
-        <div class="subt" style="color:var(--text-3)">${ic('plus', 15)}<input class="inline-in" id="d-sub" data-key-enter="addSub" data-id="${t.id}" placeholder="Add subtask" aria-label="Add subtask" style="font-size:13.5px"></div>
+      <div class="dsec"><div class="dsec-h"><h3>Sub-tasks</h3><span class="cnt num">${ss.done}/${ss.n}</span>${ss.n ? `<span style="width:90px;display:flex">${progBar(ss.pct, ss.pct === 100 ? 'green' : '')}</span>` : ''}${lvl ? `<span class="faint" style="font-size:11.5px;margin-left:auto">Level ${lvl + 1} of ${MAX_DEPTH + 1}</span>` : ''}</div>
+        ${subs
+          .map(s => {
+            const k = subStats(s);
+            const done = s.status === 'done';
+            return `<div class="subt ${done ? 'done' : ''}${fxc('added', s.id)}${fxc('done', s.id)}"><input type="checkbox" class="check" ${done ? 'checked' : ''} data-a="toggleDone" data-id="${s.id}" aria-label="${done ? 'Reopen' : 'Complete'} ${esc(s.title)}"><span class="mono faint" style="font-size:11px;flex-shrink:0">${s.key}</span><button class="s" data-a="openTask" data-id="${s.id}">${esc(s.title)}</button>${k.n ? `<span class="meta-mini" data-tip="${k.done} of ${k.n} sub-tasks done">${ic('list-tree', 11)}${k.done}/${k.n}</span>` : ''}${s.due ? `<span class="due ${!done && diffD(parse(s.due), TODAY) < 0 ? 'over' : ''}">${ic('calendar', 12)}${relDate(s.due)}</span>` : ''}${s.assignee ? av(s.assignee, 'sm') : ''}<button class="ibtn ibtn-xs x" data-a="openTask" data-id="${s.id}" aria-label="Open ${esc(s.title)}" tabindex="-1">${ic('chevron-right', 14)}</button></div>`;
+          })
+          .join('')}
+        ${
+          lvl < MAX_DEPTH
+            ? `<div class="subt" style="color:var(--text-3)">${ic('plus', 15)}<input class="inline-in" id="d-sub" data-key-enter="addSub" data-id="${t.id}" placeholder="Add sub-task" aria-label="Add sub-task" style="font-size:13.5px"></div>`
+            : `<div class="faint" style="font-size:12px;padding:6px 2px">Sub-tasks can be nested up to ${MAX_DEPTH + 1} levels; this is the deepest level.</div>`
+        }
       </div>
 
       <div class="dsec"><div class="dsec-h"><h3>Attachments</h3><span class="cnt">${t.attachments.length}</span><div class="acts"><label class="btn btn-sm btn-ghost" style="cursor:pointer">${ic('upload', 13)}Upload<input type="file" multiple hidden data-in="uploadFiles" data-task="${t.id}" data-project="${t.project}"></label></div></div>
@@ -124,8 +141,7 @@ export function drawerHtml(t) {
           <div style="padding-top:4px">${acts.map(a => `<div class="act-line"><span class="ico">${av(a.by, 'sm', false)}</span><span class="grow"><b>${esc(mem(a.by)?.id === D().me ? 'You' : mem(a.by)?.name)}</b> ${esc(a.verb.replace(/ of$/, ''))}${a.extra ? ' ' + esc(a.extra) : ''}</span><time class="faint" style="font-size:11.5px">${ago(a.at)}</time></div>`).join('')}
           <div class="act-line"><span class="ico">${ic('plus', 13)}</span><span class="grow">Task created</span><time class="faint" style="font-size:11.5px">${ago(t.created)}</time></div></div>`
         }
-      </div>`
-    }
+      </div>`}
     </div>
   </aside>`;
 }

@@ -123,12 +123,6 @@ document.addEventListener('keydown', e => {
       closeModal();
       return;
     }
-    if (S.ui.subOpen) {
-      if (typing) t.blur();
-      S.ui.lastSub = S.ui.subOpen.sid;
-      A.closeSub();
-      return;
-    }
     if (S.ui.drawer) {
       if (typing) t.blur();
       A.closeDrawer();

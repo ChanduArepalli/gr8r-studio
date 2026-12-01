@@ -2,7 +2,7 @@
 import { $, MOD, MONL, TODAY, WD, addD, dOff, diffD, esc, fmtDate, iso, parse } from '../core/utils.js';
 import { ic, wsLogo } from '../core/icons.js';
 import { LABELS, PRIOS, PSTAT, STATUSES } from '../core/constants.js';
-import { D, S, allTasks, canSee, me, mem, pColor, proj, task, visibleProjects } from '../core/store.js';
+import { D, S, allTasks, canNest, canSee, me, mem, pColor, proj, task, visibleProjects } from '../core/store.js';
 import { av, avStack, prIcon, stIcon } from '../ui/helpers.js';
 import { focusKey, render } from '../shell/render.js';
 import { FIELDS, viewOf } from '../shell/view-engine.js';
@@ -30,7 +30,7 @@ export function openPop(el, extra = {}) {
   };
   if (d.pop === 'date') {
     const tk = task(d.id);
-    const cur = S.ui.pop.id === '__form' ? S.ui.form[d.field] : d.field === 'subdue' ? tk?.subtasks[+d.i]?.due : tk?.[d.field];
+    const cur = S.ui.pop.id === '__form' ? S.ui.form[d.field] : tk?.[d.field];
     S.ui.pop.m = iso(cur ? parse(cur) : TODAY);
   }
   render();
@@ -100,19 +100,19 @@ export function popHtml(p) {
       inner = `<div class="mh">Create</div><button class="mi" data-a="newTask">${ic('circle-check', 15)}Task<span class="r"><kbd>N</kbd></span></button><button class="mi" data-a="newProject">${ic('folder-plus', 15)}Project<span class="r"><kbd>P</kbd></span></button><button class="mi" data-a="newTeam">${ic('users', 15)}Team</button><div class="msep"></div><button class="mi" data-a="invite">${ic('user-plus', 15)}Invite member</button>`;
       style = 'width:220px';
       break;
-    case 'subassignee': {
-      const tk = task(p.id);
-      const sb = tk?.subtasks[p.i];
-      if (!sb) break;
+    case 'parent': {
+      // valid parents only: same project, not inside its own branch, and the result stays within 5 levels
+      const cands = D()
+        .tasks.filter(x => !x.archived && canNest(t, x))
+        .sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
       inner = popList(
         [
-          { id: '', name: 'Unassigned', html: av(null, 'sm', false), on: !sb.assignee },
-          ...D()
-            .members.filter(m => m.status !== 'deactivated')
-            .map(m => ({ id: m.id, name: m.name + (m.id === D().me ? ' (you)' : ''), html: av(m.id, 'sm', false), on: sb.assignee === m.id })),
+          ...(t.parent ? [{ id: '', name: 'No parent (top-level task)', html: ic('corner-left-up', 14), act: 'setParent' }] : []),
+          ...cands.map(x => ({ id: x.id, name: `${x.key}  ${x.title}`, html: stIcon(x.status), on: t.parent === x.id, act: 'setParent' })),
         ],
-        { search: 'Assign subtask to…' },
+        { search: 'Move under…' },
       );
+      style = 'width:320px';
       break;
     }
     case 'status':
@@ -178,7 +178,7 @@ export function popHtml(p) {
       break;
     }
     case 'date': {
-      const val = p.field === 'subdue' ? t?.subtasks[p.i]?.due : t?.[p.field];
+      const val = t?.[p.field];
       const q = [
         ['Today', 0],
         ['Tomorrow', 1],

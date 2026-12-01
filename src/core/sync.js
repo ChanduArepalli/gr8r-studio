@@ -3,7 +3,7 @@
    last state the server confirmed and send only the changed records to POST /api/state/sync.
    If the server rejects anything (permissions, validation), we reload /api/state so the UI always
    converges on what is actually stored. A light poll picks up teammates' changes. */
-import { S, hooks, DEFAULT_PREFS } from './store.js';
+import { S, hooks, DEFAULT_PREFS, normalizeTree } from './store.js';
 import { api, API_BASE, State, ApiError } from './api.js';
 
 const COLLS = ['teams', 'members', 'projects', 'tasks', 'files', 'comments', 'events', 'savedViews', 'activity', 'notifs', 'sessions'];
@@ -142,7 +142,7 @@ export function applyState(state, force = false) {
   lastStateJson = json;
   if (state.workspaceId) api.workspaceId = state.workspaceId;
   S.role = state.role;
-  if (changed) S.data = state.data;
+  if (changed) S.data = normalizeTree(state.data);
   if (state.prefs) Object.assign(S.prefs, DEFAULT_PREFS, state.prefs);
   snap = takeSnapshot();
   return changed;

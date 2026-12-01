@@ -6,7 +6,28 @@ import { hooks as syncHooks } from '../core/store.js'; /* gr8r:api */
 import { $, $$, TODAY, addD, dOff, esc, fmtDate, iso, parse, uid } from '../core/utils.js';
 import { PR, PSTAT, ST } from '../core/constants.js';
 import { seed } from '../data/seed.js';
-import { D, DEFAULT_PREFS, S, allTasks, canSee, commentsOf, logAct, me, mem, proj, save, task, tasksOf, visibleProjects } from '../core/store.js';
+import {
+  D,
+  DEFAULT_PREFS,
+  MAX_DEPTH,
+  S,
+  allTasks,
+  branch,
+  canNest,
+  canSee,
+  commentsOf,
+  depthOf,
+  kids,
+  logAct,
+  me,
+  mem,
+  normalizeTree,
+  proj,
+  save,
+  task,
+  tasksOf,
+  visibleProjects,
+} from '../core/store.js';
 import { fileType, fsize } from '../ui/helpers.js';
 import { effectiveDark } from '../core/theme.js';
 import { mutate, toast } from '../ui/toast.js';
@@ -28,7 +49,8 @@ export function nextKey(p) {
   return p.key + '-' + p.seq;
 }
 export function createTask(f) {
-  const p = proj(f.project) || visibleProjects().find(canSee);
+  const parent = f.parent ? task(f.parent) : null;
+  const p = proj(parent ? parent.project : f.project) || visibleProjects().find(canSee);
   const maxO = Math.max(0, ...D().tasks.map(t => t.order));
   const t = Object.assign(
     {
@@ -40,7 +62,6 @@ export function createTask(f) {
       due: null,
       start: null,
       labels: [],
-      subtasks: [],
       attachments: [],
       deps: [],
       desc: '',
@@ -50,12 +71,15 @@ export function createTask(f) {
       order: maxO + 1,
       fav: false,
       recur: null,
+      parent: null,
     },
     f,
-    { project: p.id },
+    { project: p.id, parent: parent ? parent.id : null },
   );
+  delete t.subtasks;
   t.id = f.id || uid('t');
   t.key = f.key || nextKey(p);
+  t.depth = parent ? depthOf(parent) + 1 : 0;
   D().tasks.push(t);
   fxSet({ added: t.id });
   logAct('created', t);
@@ -78,18 +102,7 @@ export function applyPatch(t, patch) {
       } else logAct('moved', t, `from ${ST[old].name} to ${ST[nv].name}`);
       if (nv === 'done' && t.recur && t.due) {
         const nd = iso(addD(parse(t.due), RECUR_DAYS[t.recur] || 7));
-        const n = createTask({
-          ...JSON.parse(JSON.stringify(t)),
-          id: undefined,
-          key: undefined,
-          status: 'todo',
-          due: nd,
-          start: nd,
-          subtasks: t.subtasks.map(s => ({ ...s, done: false })),
-          completedAt: null,
-          attachments: [],
-        });
-        delete n.prevStatus;
+        cloneTask(t, { status: 'todo', due: nd, start: nd, attachments: [], fav: t.fav }, { status: 'todo' });
         msgs.push(`Next “${t.title}” scheduled for ${fmtDate(nd)}`);
       }
     } else if (k === 'assignee') logAct('assigned', t, nv ? `to ${mem(nv)?.name}` : '(unassigned)');
@@ -99,7 +112,17 @@ export function applyPatch(t, patch) {
     else if (k === 'project') {
       const p = proj(nv);
       t.key = nextKey(p);
+      // a sub-task moved on its own leaves its parent; its own sub-tasks always come along
+      if (t.parent && task(t.parent)?.project !== nv) t.parent = null;
+      branch(t).forEach(x => {
+        x.project = nv;
+        x.key = nextKey(p);
+      });
+      setDepths(t);
       logAct('moved', t, `to ${p.name}`);
+    } else if (k === 'parent') {
+      setDepths(t);
+      logAct('moved', t, nv ? `under ${task(nv)?.key || 'a task'}` : 'to the top level');
     } else if (k === 'labels') logAct('updated labels on', t);
     else if (k === 'title') logAct('renamed', t, `to “${nv}”`);
     else if (k === 'recur') logAct('set repeat on', t, nv ? nv.toLowerCase() : 'off');
@@ -276,23 +299,6 @@ A.ctxBtn = el => {
 A.popPick = el => {
   const p = S.ui.pop;
   let v = el.dataset.v;
-  if (p.type === 'subassignee' || (p.type === 'date' && p.field === 'subdue')) {
-    const t = task(p.id);
-    const sb = t?.subtasks[p.i];
-    if (!sb) return;
-    const k = p.type === 'subassignee' ? 'assignee' : 'due';
-    v = v || null;
-    S.ui.pop = null;
-    mutate(() => {
-      sb[k] = v;
-      logAct(
-        k === 'assignee' ? 'assigned a subtask on' : 'set a subtask due date on',
-        t,
-        k === 'assignee' ? (v ? `to ${mem(v).name}` : '(unassigned)') : v ? fmtDate(v) : '(cleared)',
-      );
-    });
-    return;
-  }
   if (p.type === 'pstatus') {
     const pr = proj(p.id);
     mutate(() => {
@@ -477,8 +483,7 @@ A.dupTask = el => {
   S.ui.pop = null;
   let n;
   mutate(() => {
-    n = createTask({ ...JSON.parse(JSON.stringify(t)), id: uid('t'), key: undefined, title: t.title + ' (copy)', created: Date.now(), fav: false });
-    n.key = nextKey(proj(n.project));
+    n = cloneTask(t, { title: t.title + ' (copy)' });
   });
   toast('Task duplicated', { action: 'Open', onAction: () => A.openTask({ dataset: { id: n.id } }) });
 };
@@ -488,19 +493,38 @@ A.archiveTask = el => {
   S.ui.pop = null;
   if (S.ui.drawer === t.id) S.ui.drawer = null;
   mutate(() => {
-    t.archived = true;
-    t.archivedAt = Date.now();
+    archiveBranch(t);
     logAct('archived', t);
   });
   toast(`Archived “${t.title}”`, { action: 'Undo', onAction: () => restore(snap) });
 };
 export function deleteTasks(ids) {
   const set = new Set(ids);
+  ids.forEach(id => task(id) && branch(task(id)).forEach(x => set.add(x.id))); // sub-tasks go with their parent
   D().tasks = D().tasks.filter(t => !set.has(t.id));
   D().tasks.forEach(t => (t.deps = t.deps.filter(d => !set.has(d))));
   D().comments = D().comments.filter(c => !set.has(c.task));
   if (set.has(S.ui.drawer)) S.ui.drawer = null;
-  ids.forEach(i => S.ui.sel.delete(i));
+  set.forEach(i => S.ui.sel.delete(i));
+}
+/** Depths follow the parent chain (also for the whole branch below `t`). */
+export function setDepths(t) {
+  t.depth = depthOf(t);
+  branch(t).forEach(x => (x.depth = depthOf(x)));
+}
+/** Archives a task with its sub-tasks (restoring brings back the ones archived together). */
+export function archiveBranch(t, at = Date.now()) {
+  [t, ...branch(t)].forEach(x => {
+    if (!x.archived) Object.assign(x, { archived: true, archivedAt: at });
+  });
+}
+/** Copies a task with its whole branch. `over` applies to the copy, `kidOver` to each copied sub-task. */
+export function cloneTask(src, over = {}, kidOver = {}) {
+  const base = JSON.parse(JSON.stringify(src));
+  for (const k of ['id', 'key', 'completedAt', 'prevStatus', 'archived', 'archivedAt', 'depth']) delete base[k];
+  const n = createTask({ ...base, fav: false, created: Date.now(), updated: Date.now(), ...over });
+  kids(src).forEach(k => cloneTask(k, { parent: n.id, project: n.project, order: k.order, ...kidOver }, kidOver));
+  return n;
 }
 A.delTask = el => {
   const t = task(el.dataset.id);
@@ -513,7 +537,7 @@ A.delTask = el => {
   if (S.prefs.confirmDel === false && !el.dataset.demo) return run();
   confirmDlg({
     title: 'Delete task?',
-    body: `<b>${esc(t.title)}</b>${t.subtasks.length ? `, its ${t.subtasks.length} subtasks,` : ''} and ${commentsOf(t.id).length} comment${commentsOf(t.id).length === 1 ? '' : 's'} will be permanently deleted.`,
+    body: `<b>${esc(t.title)}</b>${branch(t).length ? `, its ${branch(t).length} sub-task${branch(t).length === 1 ? '' : 's'},` : ''} and ${commentsOf(t.id).length} comment${commentsOf(t.id).length === 1 ? '' : 's'} will be permanently deleted.`,
     ok: 'Delete task',
     danger: true,
     run,
@@ -535,7 +559,7 @@ A.editTask = el => {
     due: t.due,
     start: t.start,
     labels: [...t.labels],
-    subtasks: t.subtasks.map(s => ({ ...s })),
+    subtasks: [], // sub-tasks are managed in the task drawer
     files: [],
     recur: t.recur,
     more: false,
@@ -622,7 +646,6 @@ A.submitTask = () => {
     start: f.start && f.due && f.start > f.due ? f.due : f.start,
     labels: f.labels,
     recur: f.recur,
-    subtasks: f.subtasks,
   };
   if (m.edit) {
     const t = task(m.edit);
@@ -650,6 +673,7 @@ A.submitTask = () => {
   if (
     !mutate(() => {
       t = createTask({ ...base, desc: f.desc ? `<p>${esc(f.desc)}</p>` : '', attachments: files });
+      f.subtasks.forEach((s, i) => createTask({ project: t.project, parent: t.id, title: s.title, order: i, assignee: null, priority: 'none' }));
       files.forEach(x => D().files.unshift({ ...x, project: t.project, task: t.id }));
     })
   )
@@ -746,33 +770,36 @@ BLUR.commitDrawerTitle = el => {
 };
 KEY.blur = el => el.blur();
 
-/* subtasks */
-A.toggleSub = el => {
-  const t = task(el.dataset.id);
-  const s = t.subtasks.find(x => x.id === el.dataset.sid);
-  if (!s.done) fxSet({ done: s.id });
-  mutate(() => {
-    s.done = !s.done;
-    logAct(s.done ? 'completed subtask on' : 'reopened subtask on', t, `“${s.title}”`);
-  });
-};
-A.rmSub = el => {
-  const t = task(el.dataset.id);
-  mutate(() => {
-    t.subtasks = t.subtasks.filter(x => x.id !== el.dataset.sid);
-  });
-};
+/* sub-tasks: full tasks under a parent, up to 5 levels */
 KEY.addSub = el => {
   const t = task(el.dataset.id);
   const v = el.value.trim();
-  if (!v) return;
-  const nid = uid('s');
-  fxSet({ added: nid });
-  mutate(() => {
-    t.subtasks.push({ id: nid, title: v, done: false });
-    logAct('added subtask to', t, `“${v}”`);
-  });
+  if (!t || !v) return;
+  if (depthOf(t) >= MAX_DEPTH) return toast('Sub-tasks can be nested up to 5 levels', { kind: 'err' });
+  let n;
+  if (
+    mutate(() => {
+      n = createTask({ project: t.project, parent: t.id, title: v, order: kids(t).length, assignee: null, priority: 'none' });
+      logAct('added a sub-task to', t, `“${v}”`);
+    })
+  ) {
+    el.value = '';
+    fxSet({ added: n.id });
+  }
   setTimeout(() => $('#d-sub')?.focus(), 0);
+};
+/** Moves a task (with its branch) under another task, or to the top level (`data-v` empty). */
+A.setParent = el => {
+  const t = task(S.ui.pop?.id || el.dataset.id);
+  const pid = el.dataset.v || null;
+  S.ui.pop = null;
+  if (!t) return render();
+  if (pid && !canNest(t, task(pid))) {
+    render();
+    return toast('That would put it deeper than 5 levels, or inside its own sub-tasks', { kind: 'err' });
+  }
+  updateTask(t.id, { parent: pid });
+  toast(pid ? `Moved under ${task(pid).key}` : 'Now a top-level task');
 };
 A.expandRow = el => {
   S.ui.openTasks[el.dataset.id] = !S.ui.openTasks[el.dataset.id];
@@ -970,7 +997,7 @@ A.bulkDelete = () => {
   const ids = [...S.ui.sel];
   confirmDlg({
     title: `Delete ${ids.length} task${ids.length > 1 ? 's' : ''}?`,
-    body: 'The selected tasks, their subtasks, and comments will be permanently deleted.',
+    body: 'The selected tasks, their sub-tasks, and comments will be permanently deleted.',
     ok: `Delete ${ids.length} task${ids.length > 1 ? 's' : ''}`,
     danger: true,
     run: () => {
@@ -1162,15 +1189,7 @@ A.colArchive = () => {
   const ts = colTasks(S.ui.pop.key, 'done');
   S.ui.pop = null;
   const snap = snapshot();
-  if (
-    mutate(() =>
-      ts.forEach(t => {
-        t.archived = true;
-        t.archivedAt = Date.now();
-      }),
-    )
-  )
-    toast(`Archived ${ts.length} completed tasks`, { action: 'Undo', onAction: () => restore(snap) });
+  if (mutate(() => ts.forEach(t => archiveBranch(t)))) toast(`Archived ${ts.length} completed tasks`, { action: 'Undo', onAction: () => restore(snap) });
 };
 A.colSortPrio = el => {
   const ts = colTasks(S.ui.pop.key, el.dataset.id).sort((a, b) => PR[b.priority].w - PR[a.priority].w);
@@ -1343,7 +1362,7 @@ A.dupProject = el => {
   let n;
   mutate(() => {
     n = createProject({ ...p, name: p.name + ' copy' }, 'blank');
-    tasksOf(p.id).forEach(t => createTask({ ...JSON.parse(JSON.stringify(t)), id: uid('t'), key: undefined, project: n.id, status: 'todo' }));
+    tasksOf(p.id).forEach(t => cloneTask(t, { project: n.id, status: 'todo' }, { status: 'todo' }));
   });
   toast(`Duplicated ${p.name}`, { action: 'Open', onAction: () => go('project', { id: n.id }) });
 };
@@ -1799,7 +1818,7 @@ A.resetDemo = () => {
     danger: true,
     icon: 'rotate-ccw',
     run: () => {
-      S.data = seed();
+      S.data = normalizeTree(seed());
       S.views = {};
       S.prefs = { ...DEFAULT_PREFS, theme: S.prefs.theme };
       S.ui.drawer = null;
@@ -1923,7 +1942,7 @@ A.delWorkspace = () =>
     danger: true,
     typeName: D().ws.name,
     run: () => {
-      S.data = seed();
+      S.data = normalizeTree(seed());
       S.views = {};
       save();
       S.ui.auth = 'login';

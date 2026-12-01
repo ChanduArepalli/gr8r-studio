@@ -46,6 +46,10 @@ Each entry: the decision, why, and what it costs. Add new entries at the bottom.
 
 20. **Sonner for toasts, loaded as a deferred React island in the plain-JS app.** Using one toast component across the app and the console gives consistent behaviour (stacking, swipe, actions, in-place updates, accessibility). The ~80 KB chunk loads only after the app is idle, and the original `toast()` signature is preserved, so no feature code changed.
 
+21. **Sub-tasks are tasks.** A sub-task has everything a task has (status, priority, assignee, dates, comments, files, notifications) and can have its own sub-tasks, up to 5 levels. The tree rules live in the database. Boards and lists show top-level tasks with an expandable tree; assigned sub-tasks appear in My Tasks, Calendar, Search and workload. Filters apply to every task first and then fold sub-tasks under their parents, so a filtered-out parent doesn't hide a matching sub-task.
+
+22. **Each sync op runs on its own savepoint's handle.** postgres.js tracks errors per transaction scope; ops used to issue queries on the outer handle, so any database-level error (duplicate value, tree rule) failed the whole batch at COMMIT. Now only the failing op is rejected.
+
 ## Known limitations
 
 - **Email** needs at least one provider added by a super admin (Platform → Email → Providers); until then, emails are only logged. Notification emails are not retried once a send has failed (the failure is visible in the delivery log).

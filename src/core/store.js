@@ -36,7 +36,7 @@ export function load() {
 }
 export const saved = load();
 export const S = {
-  data: saved?.data || seed(),
+  data: normalizeTree(saved?.data || seed()),
   prefs: Object.assign({}, DEFAULT_PREFS, saved?.prefs || {}),
   views: saved?.views || {},
   ui: {
@@ -116,8 +116,102 @@ export const visibleProjects = () =>
     .filter(Boolean)
     .filter(p => !p.archived);
 export const canSee = p => !p.private || p.members.includes(D().me);
-export const tasksOf = pid => D().tasks.filter(t => t.project === pid && !t.archived);
+/** Top-level tasks of a project (boards, lists, timelines, progress). Sub-tasks hang under them. */
+export const tasksOf = pid => D().tasks.filter(t => t.project === pid && !t.archived && !t.parent);
+/** Every task of a project, sub-tasks included (calendar, counts, project-wide operations). */
+export const tasksOfAll = pid => D().tasks.filter(t => t.project === pid && !t.archived);
+/** Every visible task, sub-tasks included (My Tasks, Calendar, Search, workload). */
 export const allTasks = () => D().tasks.filter(t => !t.archived && canSee(proj(t.project)));
+export const topOnly = ts => ts.filter(t => !t.parent || !ts.some(x => x.id === t.parent));
+
+/* ---------- sub-tasks: every sub-task is a task with `parent` (up to 5 levels, depth 0–4) ---------- */
+export const MAX_DEPTH = 4;
+const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.created ?? 0) - (b.created ?? 0);
+export const kids = t =>
+  D()
+    .tasks.filter(x => x.parent === t.id && !x.archived)
+    .sort(byOrder);
+export function ancestors(t) {
+  const out = [];
+  let p = t?.parent ? task(t.parent) : null;
+  for (let i = 0; p && i <= MAX_DEPTH; i++) {
+    out.unshift(p);
+    p = p.parent ? task(p.parent) : null;
+  }
+  return out;
+}
+export const depthOf = t => ancestors(t).length;
+/** All tasks below `t` (archived ones included), depth-first. */
+export function branch(t) {
+  const out = [];
+  const walk = id => D().tasks.forEach(x => x.parent === id && (out.push(x), walk(x.id)));
+  walk(t.id);
+  return out;
+}
+/** Levels below `t` (0 = no sub-tasks). */
+export const height = t => branch(t).reduce((h, x) => Math.max(h, depthOf(x) - depthOf(t)), 0);
+export function subStats(t) {
+  const k = kids(t);
+  const done = k.filter(x => x.status === 'done').length;
+  return { n: k.length, done, pct: k.length ? Math.round((done / k.length) * 100) : 0 };
+}
+/** Can `t` (with its branch) be placed under `p`? Same project, not inside its own branch, ≤ 5 levels. */
+export function canNest(t, p) {
+  if (!p || p.id === t.id || p.project !== t.project) return false;
+  if (branch(t).some(x => x.id === p.id)) return false;
+  return depthOf(p) + 1 + height(t) <= MAX_DEPTH;
+}
+/** Converts checklist sub-tasks (older local data, the offline demo) into child tasks; fills parent/depth. */
+export function normalizeTree(data) {
+  if (!data?.tasks) return data;
+  const ids = new Set(data.tasks.map(t => t.id));
+  const add = [];
+  for (const t of data.tasks) {
+    if (t.parent === undefined) t.parent = null;
+    if (Array.isArray(t.subtasks)) {
+      const p = data.projects?.find(x => x.id === t.project);
+      t.subtasks.forEach((s, i) => {
+        const id = ids.has(s.id) ? uid('t') : s.id;
+        ids.add(id);
+        if (p) p.seq = (p.seq || 200) + 1;
+        add.push({
+          id,
+          key: p ? `${p.key}-${p.seq}` : s.id,
+          project: t.project,
+          parent: t.id,
+          title: s.title,
+          status: s.done ? 'done' : 'todo',
+          assignee: s.assignee || null,
+          priority: 'none',
+          due: s.due || null,
+          start: null,
+          labels: [],
+          attachments: [],
+          deps: [],
+          desc: s.note ? `<p>${String(s.note).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>` : '',
+          estimate: null,
+          created: t.created,
+          updated: t.updated,
+          order: i,
+          fav: false,
+          recur: null,
+          archived: !!t.archived,
+          archivedAt: t.archivedAt || null,
+          ...(s.done ? { completedAt: t.updated } : {}),
+        });
+      });
+      delete t.subtasks;
+    }
+  }
+  data.tasks.push(...add);
+  const byId = new Map(data.tasks.map(t => [t.id, t]));
+  for (const t of data.tasks) {
+    let d = 0;
+    for (let p = byId.get(t.parent); p && d <= 4; p = byId.get(p.parent)) d++; // literal: runs while the store is created
+    t.depth = d;
+  }
+  return data;
+}
 export const isOver = t => t.due && t.status !== 'done' && diffD(parse(t.due), TODAY) < 0;
 export const commentsOf = tid => D().comments.filter(c => c.task === tid);
 export function progressOf(pid) {
@@ -127,7 +221,8 @@ export function progressOf(pid) {
 }
 export function taskProg(t) {
   if (t.status === 'done') return 100;
-  if (t.subtasks.length) return Math.round((t.subtasks.filter(s => s.done).length / t.subtasks.length) * 100);
+  const s = subStats(t);
+  if (s.n) return s.pct;
   return { backlog: 0, todo: 5, progress: 45, review: 80 }[t.status] || 0;
 }
 

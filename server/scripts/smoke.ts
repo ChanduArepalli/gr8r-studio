@@ -80,7 +80,8 @@ async function main() {
   ok(d.members.length === 8 && d.members[0].role === "Owner" && d.members.find((m: any) => m.id === "m8").status === "invited", "members in SPA shape");
   ok(d.projects.length === 7 && d.projOrder.join() === "p1,p2,p3,p4,p5,p6,p7", "admin/owner sees all 7 projects incl. private p6");
   const t3 = d.tasks.find((t: any) => t.id === "t3");
-  ok(t3 && t3.key === "WEB-109" && t3.subtasks.length === 4 && t3.attachments.length === 2 && t3.fav === true && t3.desc.includes("<b>"), "task t3 shape (key, subtasks, attachments, fav, html desc)", t3);
+  const t3subs = d.tasks.filter((t: any) => t.parent === "t3");
+  ok(t3 && t3.key === "WEB-109" && t3.parent === null && t3.depth === 0 && t3subs.length === 4 && t3subs.every((s: any) => s.depth === 1 && /^WEB-\d+$/.test(s.key)) && t3.attachments.length === 2 && t3.fav === true && t3.desc.includes("<b>"), "task t3 shape (key, sub-tasks as child tasks, attachments, fav, html desc)", t3);
   ok(typeof t3.created === "number" && typeof t3.updated === "number" && t3.order === 3, "timestamps are epoch ms, order kept");
   ok(d.comments.find((c: any) => c.id === "c1").re["👍"].length === 2, "comment reactions");
   ok(d.notifs.length === 10 && d.notifs.filter((n: any) => !n.read).length === 6, "notifications for m1");
@@ -102,12 +103,16 @@ async function main() {
   const tid = "t" + uniq;
   let r = await member.sync([
     { op: "put", c: "projects", id: pid, v: { key: "SMK", name: "Smoke Project", icon: "zap", color: "teal", status: "active", team: "eng", lead: "m3", members: ["m3", "m4"], desc: "", milestones: [{ name: "M1", date: "2030-01-01" }] } },
-    { op: "put", c: "tasks", id: tid, v: { project: pid, title: "First task", status: "todo", assignee: "m4", priority: "high", due: "2030-01-10", labels: ["frontend"], subtasks: [{ id: "s" + uniq, title: "Sub A", done: false }], desc: "<p onclick=alert(1)>Hi<script>x()</script></p>", order: 1 } },
+    // the sub-task is sent before its parent: sync writes parents first
+    { op: "put", c: "tasks", id: "s" + uniq, v: { project: pid, parent: tid, title: "Sub A", status: "todo" } },
+    { op: "put", c: "tasks", id: tid, v: { project: pid, title: "First task", status: "todo", assignee: "m4", priority: "high", due: "2030-01-10", labels: ["frontend"], desc: "<p onclick=alert(1)>Hi<script>x()</script></p>", order: 1 } },
     { op: "put", c: "activity", id: "a" + uniq, v: { by: "m1", verb: "created", task: tid, project: pid, extra: "" } },
   ]);
-  ok(r.status === 200 && r.data.applied === 3 && r.data.rejected.length === 0, "sync creates project, task, activity", r.data);
+  ok(r.status === 200 && r.data.applied === 4 && r.data.rejected.length === 0, "sync creates project, task + sub-task (child first in the batch), activity", r.data);
   let task = (await member.get(`/api/tasks/${tid}`)).data;
-  ok(task.key === "SMK-103" && task.subtasks[0].title === "Sub A" && task.desc === "<p>Hi</p>", "server assigns key and sanitizes HTML", task);
+  ok(task.key === "SMK-103" && task.desc === "<p>Hi</p>", "server assigns key and sanitizes HTML", task);
+  const subA = (await member.get(`/api/tasks/s${uniq}`)).data;
+  ok(subA.parent === tid && subA.depth === 1 && subA.key === "SMK-106" && subA.project === pid, "sub-task is a full task under its parent", subA);
   ok(task.activity[0].by === "m3", "activity actor is the caller, not the claimed 'by'", task.activity);
   const emma = await login("emma@gr8rstudio.com", "member (m4)");
   emma.ws = "w1";
@@ -115,10 +120,15 @@ async function main() {
   ok(en.some((n: any) => n.type === "assign" && n.task === tid && n.by === "m3"), "assignee gets an 'assign' notification", en.slice(0, 3));
 
   // ---------------------------------------------------------------- sync: update status, subtasks, fav
-  r = await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...task, status: "done", fav: true, subtasks: [{ id: "s" + uniq, title: "Sub A", done: true }, { id: "s2" + uniq, title: "Sub B", done: false }] } }]);
-  ok(r.data.applied === 1, "sync updates task", r.data);
+  r = await member.sync([
+    { op: "put", c: "tasks", id: tid, v: { ...task, status: "done", fav: true } },
+    { op: "put", c: "tasks", id: "s" + uniq, v: { ...subA, status: "done" } },
+    { op: "put", c: "tasks", id: "s2" + uniq, v: { project: pid, parent: tid, title: "Sub B", status: "todo" } },
+  ]);
+  ok(r.data.applied === 3, "sync updates task and sub-tasks", r.data);
   task = (await member.get(`/api/tasks/${tid}`)).data;
-  ok(task.status === "done" && task.completedAt && task.fav && task.subtasks.length === 2 && task.subtasks[0].done, "status/completedAt/fav/subtasks updated", task);
+  const kids = (await member.get(`/api/tasks/${tid}/subtasks`)).data;
+  ok(task.status === "done" && task.completedAt && task.fav && kids.length === 2 && kids.find((k: any) => k.id === "s" + uniq).status === "done", "status/completedAt/fav updated; sub-tasks listed", { task, kids });
   ok(!(await owner.get(`/api/tasks/${tid}`)).data.fav, "favorites are per-user");
 
   // ---------------------------------------------------------------- comments, mentions, reactions
@@ -160,17 +170,51 @@ async function main() {
   r = await member.post("/api/tasks", { project: pid, title: "REST task", priority: "low" });
   expectStatus(r, 201, "REST create task");
   const rid = r.data.id;
-  ok(r.data.key === "SMK-109", "sequential keys continue (103, 106, 109)", r.data.key);
+  ok(r.data.key === "SMK-115", "sequential keys continue across tasks and sub-tasks (103 … 115)", r.data.key);
   r = await member.patch(`/api/tasks/${rid}`, { status: "review", assignee: "m3" });
   ok(r.data.status === "review" && r.data.assignee === "m3" && r.data.title === "REST task", "REST PATCH merges partial update", r.data);
   r = await member.post(`/api/tasks/${rid}/subtasks`, { title: "via REST" });
-  ok(r.status === 201 && r.data.length === 1, "REST add subtask");
-  r = await member.patch(`/api/tasks/${rid}/subtasks/${r.data[0].id}`, { done: true });
-  ok(r.data.done === true, "REST toggle subtask");
+  ok(r.status === 201 && r.data.parent === rid && r.data.status === "todo", "REST add sub-task", r.data);
+  const restSub = r.data.id;
+  r = await member.patch(`/api/tasks/${rid}/subtasks/${restSub}`, { done: true });
+  ok(r.data.status === "done", "REST complete sub-task (legacy done flag)", r.data);
+
+  // ---------------------------------------------------------------- nested sub-tasks: rules
+  const levels = [rid, restSub];
+  for (let lvl = 2; lvl <= 4; lvl++) {
+    r = await member.post(`/api/tasks/${levels.at(-1)}/subtasks`, { title: `Level ${lvl + 1}` });
+    ok(r.status === 201 && r.data.depth === lvl, `sub-task at level ${lvl + 1}`, r.data);
+    levels.push(r.data.id);
+  }
+  const chain = levels.at(-1)!;
+  r = await member.post(`/api/tasks/${chain}/subtasks`, { title: "Level 6" });
+  ok(r.status === 400 && r.data.error.code === "invalid_tree" && /5 levels/.test(r.data.error.message), "a 6th level is refused", r.data);
+  r = await member.sync([
+    { op: "put", c: "tasks", id: rid, v: { ...(await member.get(`/api/tasks/${rid}`)).data, parent: chain } },
+    { op: "put", c: "tasks", id: "s2" + uniq, v: { project: pid, parent: tid, title: "Sub B (renamed in the same batch)", status: "todo" } },
+  ]);
+  ok(r.status === 200 && r.data.rejected[0]?.code === "invalid_tree" && /own sub-tasks|5 levels/.test(r.data.rejected[0].message), "a task can't move under its own branch", r.data);
+  ok(r.data.applied === 1 && (await member.get(`/api/tasks/s2${uniq}`)).data.title.startsWith("Sub B (renamed"), "a rejected change doesn't undo the rest of the batch (database errors stay per-op)", r.data);
+  r = await member.sync([{ op: "put", c: "tasks", id: "x" + uniq, v: { project: pid, parent: "t3", title: "Wrong project" } }]);
+  ok(r.data.rejected[0]?.message === "A sub-task must be in the same project as its parent", "a sub-task must share its parent's project", r.data);
+  r = await member.patch(`/api/tasks/${tid}`, { parent: levels[3] }); // tid has its own sub-tasks: 4 + 2 levels
+  ok(r.status === 400 && /5 levels/.test(r.data.error.message), "moving a branch can't exceed 5 levels", r.data);
+  r = await member.patch(`/api/tasks/${tid}`, { parent: levels[2] }); // 3 + 2 levels: fits
+  ok(r.status === 200 && r.data.depth === 3 && (await member.get(`/api/tasks/s${uniq}`)).data.depth === 4, "moving a branch re-levels its sub-tasks", r.data);
+  ok((await member.patch(`/api/tasks/${tid}`, { parent: null })).data.depth === 0, "a sub-task can become top-level again");
   r = await member.patch(`/api/tasks/${rid}`, { project: "p1" });
   ok(r.data.project === "p1" && r.data.key.startsWith("WEB-"), "moving a task re-keys it in the new project", r.data.key);
+  const deep = (await member.get(`/api/tasks/${chain}`)).data;
+  ok(deep.project === "p1" && deep.key.startsWith("WEB-") && deep.depth === 4, "its whole branch moves with it, re-keyed", deep);
   r = await member.post(`/api/tasks/${rid}/comments`, { text: "REST comment" });
   expectStatus(r, 201, "REST comment");
+  // archive / restore / delete follow the branch
+  const archivedRoot = (await member.patch(`/api/tasks/${rid}`, { archived: true, archivedAt: Date.now() })).data;
+  ok(archivedRoot.archived && (await member.get(`/api/tasks/${chain}`)).data.archived, "archiving a task archives its sub-tasks");
+  await member.patch(`/api/tasks/${rid}`, { archived: false, archivedAt: null });
+  ok(!(await member.get(`/api/tasks/${chain}`)).data.archived, "restoring brings them back");
+  r = await member.sync([{ op: "del", c: "tasks", id: rid }, { op: "del", c: "tasks", id: chain }]);
+  ok(r.data.rejected.length === 0 && (await member.get(`/api/tasks/${chain}`)).status === 404 && (await member.get(`/api/tasks/${levels[2]}`)).status === 404, "deleting a task deletes its branch (and a repeated delete is harmless)", r.data);
   r = await member.get(`/api/projects?archived=false`);
   ok(r.data.projects.find((p: any) => p.id === pid)?.stats.total >= 2, "project list with stats");
   r = await member.patch(`/api/projects/${pid}`, { archived: true });

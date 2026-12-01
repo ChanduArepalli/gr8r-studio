@@ -8,14 +8,15 @@ Migrations live in `server/db/migrations/`. They are plain SQL, applied in filen
 
 Migrations are **forward-only**: never edit an applied file; add a new one.
 
-| File                         | Contents                                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------------------------- |
-| `000_extensions.sql`         | `pgcrypto` (random ids)                                                                     |
-| `001_init.sql`               | core schema                                                                                 |
-| `002_enterprise.sql`         | audit, 2FA, SSO, SCIM, policies, jobs                                                       |
-| `003_platform.sql`           | super admins, platform settings, brand assets, integration deliveries                       |
-| `004_email_integrations.sql` | email providers, routes, templates, log; notification email outbox; integration connections |
-| `005_telegram.sql`           | Telegram account links, one-time link codes, Telegram delivery state                        |
+| File                         | Contents                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------- |
+| `000_extensions.sql`         | `pgcrypto` (random ids)                                                                      |
+| `001_init.sql`               | core schema                                                                                  |
+| `002_enterprise.sql`         | audit, 2FA, SSO, SCIM, policies, jobs                                                        |
+| `003_platform.sql`           | super admins, platform settings, brand assets, integration deliveries                        |
+| `004_email_integrations.sql` | email providers, routes, templates, log; notification email outbox; integration connections  |
+| `005_telegram.sql`           | Telegram account links, one-time link codes, Telegram delivery state                         |
+| `006_task_tree.sql`          | nested sub-tasks: `tasks.parent_id` + `depth`, tree rules, conversion of checklist sub-tasks |
 
 ## Conventions
 
@@ -26,7 +27,7 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
   - project status `planning | active | risk | hold | complete`
   - roles `owner | admin | member | guest`
 - **Timestamps** are `timestamptz` in the database and epoch milliseconds in the SPA. **Dates** are `date` in the database and `YYYY-MM-DD` strings in the SPA.
-- **`extra jsonb`** on projects, tasks, subtasks, comments, events and views keeps UI-only fields round-tripping without schema changes.
+- **`extra jsonb`** on projects, tasks, comments, events and views keeps UI-only fields round-tripping without schema changes.
 
 ## Core tables (001)
 
@@ -41,7 +42,6 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `projects`          | key unique per workspace, status, team, lead, dates, `is_private`, milestones jsonb, `position` (projOrder), `task_seq`, `archived_at`                                      |
 | `project_members`   | membership; drives visibility of private projects                                                                                                                           |
 | `tasks`             | key unique per workspace (`WEB-103`), status, priority, assignee, dates, estimate, labels[], deps[], `position`, `completed_at`, `archived_at`, generated `search tsvector` |
-| `subtasks`          | ordered checklist items per task                                                                                                                                            |
 | `favorites`         | per user (project/task); the SPA's `fav` flag                                                                                                                               |
 | `comments`          | body (plain text), `reactions jsonb` `{emoji: [userIds]}`                                                                                                                   |
 | `files`             | metadata; `storage_key` points into blob storage (NULL for metadata-only seed files)                                                                                        |
@@ -83,6 +83,21 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `platform_settings`      | one row per group (`branding`, `email`, `storage`, `integrations`, `general`): `value` jsonb (validated by zod), `secrets` jsonb of AES-256-GCM ciphertexts, `version` |
 | `platform_assets`        | `logo`, `logo_dark`, `icon`, `favicon` as bytea (max 1 MB), mime type, sha256 (used as ETag/cache key)                                                                 |
 | `integration_deliveries` | connection delivery log: target (connection id), event, HTTP status, error, duration                                                                                   |
+
+## Nested sub-tasks (006)
+
+Every sub-task is a full task with `parent_id`; they nest up to 5 levels (`depth` 0–4). The rules are enforced by triggers, so sync, REST and scripts all behave the same:
+
+| Rule                                                               | How                                                                           |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Same workspace and project as the parent                           | `task_tree_guard` (BEFORE INSERT/UPDATE)                                      |
+| No loops (a task under its own branch)                             | recursive ancestor check in `task_tree_guard`                                 |
+| At most 5 levels, also when a whole branch is moved                | `depth` = parent's + 1, checked ≤ 4; `task_tree_cascade` re-levels the branch |
+| Moving a task to another project takes its branch, with fresh keys | `task_tree_cascade` + `next_task_key()`                                       |
+| Deleting a task deletes its branch                                 | `parent_id … ON DELETE CASCADE`                                               |
+| Archiving / restoring a task covers its branch                     | `putTask` (restores only sub-tasks archived together with it)                 |
+
+Violations raise `P0001` with HINT `task_tree`; the API answers 400 `invalid_tree` with the message (sync: per-op rejection). The old `subtasks` table was converted (title, done → Done, assignee, due date, note → description, order, archived state) and dropped.
 
 ## Telegram tables (005)
 

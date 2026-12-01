@@ -19,7 +19,8 @@ export function json(data: unknown, init?: number | ResponseInit) {
 export const noContent = () => new NextResponse(null, { status: 204 });
 
 /** Maps PostgreSQL error codes to API errors. */
-function fromPg(err: { code?: string; detail?: string; constraint_name?: string; message: string }): ApiError | null {
+export function fromPg(err: { code?: string; detail?: string; constraint_name?: string; hint?: string; message: string }): ApiError | null {
+  if (err.code === "P0001" && err.hint === "task_tree") return new ApiError(400, "invalid_tree", err.message); // sub-task rules (006)
   switch (err.code) {
     case "23505":
       return new ApiError(409, "conflict", "A record with these values already exists", {

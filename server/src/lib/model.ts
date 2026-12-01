@@ -36,10 +36,7 @@ type TaskRow = {
   assigneeId: string | null; createdBy: string | null; startDate: string | null; dueDate: string | null;
   estimate: string | null; recur: string | null; labels: string[]; deps: string[]; extra: Record<string, unknown>;
   position: number; completedAt: Date | null; archivedAt: Date | null; createdAt: Date; updatedAt: Date; fav: boolean;
-};
-type SubtaskRow = {
-  id: string; taskId: string; title: string; done: boolean; assigneeId: string | null; dueDate: string | null;
-  extra: Record<string, unknown>;
+  parentId: string | null; depth: number;
 };
 type FileRow = {
   id: string; projectId: string | null; taskId: string | null; name: string; kind: string; sizeLabel: string;
@@ -71,15 +68,11 @@ const toAttachment = (r: FileRow) => {
   return rest;
 };
 
-export const toSubtask = (r: SubtaskRow) => ({
-  ...r.extra, id: r.id, title: r.title, done: r.done,
-  ...(r.assigneeId ? { assignee: r.assigneeId } : {}), ...(r.dueDate ? { due: r.dueDate } : {}),
-});
-
-export const toTask = (r: TaskRow, subs: SubtaskRow[] = [], atts: FileRow[] = []) => ({
+/** A task; sub-tasks are tasks with `parent` set (up to 5 levels, `depth` 0–4). */
+export const toTask = (r: TaskRow, atts: FileRow[] = []) => ({
   ...r.extra,
   id: r.id, key: r.key, project: r.projectId, title: r.title, status: r.status, assignee: r.assigneeId,
-  priority: r.priority, due: r.dueDate, start: r.startDate, labels: r.labels, subtasks: subs.map(toSubtask),
+  priority: r.priority, due: r.dueDate, start: r.startDate, labels: r.labels, parent: r.parentId, depth: r.depth,
   attachments: atts.map(toAttachment), deps: r.deps, desc: r.description, estimate: r.estimate,
   created: ms(r.createdAt), updated: ms(r.updatedAt), order: r.position, fav: r.fav, recur: r.recur,
   ...(r.completedAt ? { completedAt: ms(r.completedAt) } : {}),
@@ -109,7 +102,7 @@ export async function loadTasks(db: Db, ctx: Ctx, where = db``, limit = 5000) {
   const rows = await db<TaskRow[]>`
     SELECT t.id, t.key, t.project_id, t.title, t.description, t.status, t.priority, t.assignee_id, t.created_by,
            t.start_date, t.due_date, t.estimate, t.recur, t.labels, t.deps, t.extra, t.position, t.completed_at,
-           t.archived_at, t.created_at, t.updated_at,
+           t.archived_at, t.created_at, t.updated_at, t.parent_id, t.depth,
            EXISTS (SELECT 1 FROM favorites f WHERE f.user_id = ${ctx.user.id} AND f.entity_type = 'task' AND f.entity_id = t.id) AS fav
     FROM tasks t JOIN projects p ON p.id = t.project_id
     WHERE ${visibleProjects(db, ctx)} ${where}
@@ -117,19 +110,15 @@ export async function loadTasks(db: Db, ctx: Ctx, where = db``, limit = 5000) {
     LIMIT ${limit}`;
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
-  const [subs, files] = await Promise.all([
-    db<SubtaskRow[]>`SELECT id, task_id, title, done, assignee_id, due_date, extra FROM subtasks
-                     WHERE task_id IN ${db(ids)} ORDER BY position, created_at`,
-    db<FileRow[]>`SELECT id, project_id, task_id, name, kind, size_label, size_bytes, uploaded_by, created_at, storage_key, mime_type
-                  FROM files WHERE task_id IN ${db(ids)} ORDER BY created_at`,
-  ]);
+  const files = await db<FileRow[]>`SELECT id, project_id, task_id, name, kind, size_label, size_bytes, uploaded_by, created_at, storage_key, mime_type
+                  FROM files WHERE task_id IN ${db(ids)} ORDER BY created_at`;
   const group = <T extends { taskId: string | null }>(xs: T[]) => {
     const m = new Map<string, T[]>();
     for (const x of xs) if (x.taskId) (m.get(x.taskId) ?? m.set(x.taskId, []).get(x.taskId)!).push(x);
     return m;
   };
-  const sm = group(subs), fm = group(files);
-  return rows.map((r) => toTask(r, sm.get(r.id), fm.get(r.id)));
+  const fm = group(files);
+  return rows.map((r) => toTask(r, fm.get(r.id)));
 }
 
 export async function loadTask(db: Db, ctx: Ctx, id: string) {

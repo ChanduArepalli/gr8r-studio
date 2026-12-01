@@ -50,23 +50,23 @@ All original handlers are kept. `VITE_API=off`, or an unreachable API, falls bac
 
 ### Core (`lib/`)
 
-| Module         | Role                                                                                                                                                                                       |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `env.ts`       | validated environment (zod), lazily so builds need no secrets                                                                                                                              |
-| `db.ts`        | postgres.js pool singleton; camelCase column names only (JSON values are untouched); `tx()` helper                                                                                         |
-| `http.ts`      | `route()` wrapper: request id + AsyncLocalStorage context, JSON access log, latency histogram, uniform errors (ApiError / zod / PG error codes)                                            |
-| `errors.ts`    | `ApiError` and helpers (400/401/403/404/409/429)                                                                                                                                           |
-| `auth.ts`      | bcrypt (cost 12), HS256 session JWT bound to a revocable `sessions` row, cookie helpers, presence (`last_seen_at`)                                                                         |
-| `session.ts`   | standard sign-in response, MFA challenge tokens, SSO-enforcement lookup                                                                                                                    |
-| `access.ts`    | workspace resolution (header / `?workspace=` / default), roles Owner>Admin>Member>Guest, private-project visibility predicate, 2FA policy enforcement                                      |
-| `model.ts`     | DB rows → SPA object shapes; `loadState()` builds the full `S.data`                                                                                                                        |
-| `domain.ts`    | **the single write path**: put/delete for teams, members, projects, tasks (+ subtasks, attachments), comments (+ reactions), files, events, saved views, activity, notifications, settings |
-| `sync.ts`      | applies SPA op batches, one savepoint per op, collects rejections and invite links                                                                                                         |
-| `resources.ts` | id generation, "current record" loader for REST PATCH merges                                                                                                                               |
-| `handlers.ts`  | `withCtx()` (transaction + workspace context) and change publishing after commit                                                                                                           |
-| `sanitize.ts`  | HTML allow-list for task descriptions                                                                                                                                                      |
-| `tokens.ts`    | single-use hashed tokens (verify / reset / invite)                                                                                                                                         |
-| `mailer.ts`    | outgoing mail → `MAIL_WEBHOOK_URL` (JSON), or logged                                                                                                                                       |
+| Module         | Role                                                                                                                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `env.ts`       | validated environment (zod), lazily so builds need no secrets                                                                                                                                   |
+| `db.ts`        | postgres.js pool singleton; camelCase column names only (JSON values are untouched); `tx()` helper                                                                                              |
+| `http.ts`      | `route()` wrapper: request id + AsyncLocalStorage context, JSON access log, latency histogram, uniform errors (ApiError / zod / PG error codes)                                                 |
+| `errors.ts`    | `ApiError` and helpers (400/401/403/404/409/429)                                                                                                                                                |
+| `auth.ts`      | bcrypt (cost 12), HS256 session JWT bound to a revocable `sessions` row, cookie helpers, presence (`last_seen_at`)                                                                              |
+| `session.ts`   | standard sign-in response, MFA challenge tokens, SSO-enforcement lookup                                                                                                                         |
+| `access.ts`    | workspace resolution (header / `?workspace=` / default), roles Owner>Admin>Member>Guest, private-project visibility predicate, 2FA policy enforcement                                           |
+| `model.ts`     | DB rows → SPA object shapes; `loadState()` builds the full `S.data`                                                                                                                             |
+| `domain.ts`    | **the single write path**: put/delete for teams, members, projects, tasks (+ sub-task tree, attachments), comments (+ reactions), files, events, saved views, activity, notifications, settings |
+| `sync.ts`      | applies SPA op batches, one savepoint per op, collects rejections and invite links                                                                                                              |
+| `resources.ts` | id generation, "current record" loader for REST PATCH merges                                                                                                                                    |
+| `handlers.ts`  | `withCtx()` (transaction + workspace context) and change publishing after commit                                                                                                                |
+| `sanitize.ts`  | HTML allow-list for task descriptions                                                                                                                                                           |
+| `tokens.ts`    | single-use hashed tokens (verify / reset / invite)                                                                                                                                              |
+| `mailer.ts`    | outgoing mail → `MAIL_WEBHOOK_URL` (JSON), or logged                                                                                                                                            |
 
 ### Enterprise (`lib/`)
 
@@ -104,7 +104,7 @@ All original handlers are kept. `VITE_API=off`, or an unreachable API, falls bac
   - `2fa`: `setup`, `enable`, `disable`, `verify`, `recovery-codes`
   - `sso`: `lookup`, `start`, `oidc/callback`, `saml/[id]/metadata`, `saml/[id]/acs`
 - **state** (SPA load), **state/sync** (SPA writes)
-- **resources**: `workspaces`, `members`, `teams`, `projects`, `tasks` (+ `subtasks`, `comments`), `comments`, `files` (multipart upload, streamed download), `events`, `views`, `activity`, `notifications`, `search`, `dashboard`
+- **resources**: `workspaces`, `members`, `teams`, `projects`, `tasks` (+ `subtasks` = child tasks, `comments`), `comments`, `files` (multipart upload, streamed download), `events`, `views`, `activity`, `notifications`, `search`, `dashboard`
 - **admin**: `sso`, `scim-tokens`, `settings`, `audit` (JSON / CSV / NDJSON), `export`
 - **me/export** (GDPR), **scim/v2** (`Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`)
 - **realtime** (SSE), **health**, **ready**, **metrics**

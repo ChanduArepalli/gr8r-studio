@@ -256,15 +256,6 @@ export async function setProjectOrder(db: Db, ctx: Ctx, raw: unknown) {
 }
 
 /* ================================================================== tasks */
-const SubtaskIn = z
-  .object({
-    id: zId,
-    title: z.string().trim().min(1).max(300),
-    done: z.boolean().default(false),
-    assignee: zRef,
-    due: zDate,
-  })
-  .passthrough();
 const AttachmentIn = z
   .object({
     id: zId,
@@ -287,7 +278,9 @@ export const TaskIn = z.object({
   due: zDate,
   start: zDate,
   labels: z.array(z.string().max(40)).max(30).default([]),
-  subtasks: z.array(SubtaskIn).max(200).default([]),
+  parent: zRef,                                   // parent task id: sub-tasks are tasks (up to 5 levels)
+  subtasks: z.array(z.unknown()).optional(),     // legacy checklist field from older clients: ignored
+  depth: z.number().int().optional(),              // derived from the parent chain by the database: ignored
   attachments: z.array(AttachmentIn).max(200).optional(),
   deps: z.array(zId).max(100).default([]),
   desc: z.string().max(200_000).default(""),
@@ -304,7 +297,7 @@ export const TaskIn = z.object({
 });
 const TASK_KNOWN = Object.keys(TaskIn.shape);
 
-type PrevTask = { status: string; assigneeId: string | null; projectId: string; title: string; key: string; createdBy: string | null };
+type PrevTask = { status: string; assigneeId: string | null; projectId: string; title: string; key: string; createdBy: string | null; archivedAt: Date | null; parentId: string | null };
 
 export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: boolean } = {}) {
   assertWriter(ctx);
@@ -313,11 +306,22 @@ export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: bool
   const exists = await ownedByWorkspace(db, "tasks", v.id, ctx.workspaceId);
   let prev: PrevTask | undefined;
   if (exists) {
-    [prev] = await db<PrevTask[]>`SELECT status, assignee_id, project_id, title, key, created_by FROM tasks WHERE id = ${v.id}`;
+    [prev] = await db<PrevTask[]>`SELECT status, assignee_id, project_id, title, key, created_by, archived_at, parent_id FROM tasks WHERE id = ${v.id}`;
     await assertProjectAccess(db, ctx, prev.projectId, true);
   }
   await assertProjectAccess(db, ctx, v.project, true);
-  await assertMembers(db, ctx.workspaceId, [v.assignee, ...v.subtasks.map((s) => s.assignee)]);
+  await assertMembers(db, ctx.workspaceId, [v.assignee]);
+
+  // parent: same workspace; a sub-task moved on its own to another project leaves its parent (becomes top level)
+  let parent = v.parent ?? null;
+  if (parent) {
+    const [p] = await db<{ projectId: string }[]>`SELECT project_id FROM tasks WHERE id = ${parent} AND workspace_id = ${ctx.workspaceId}`;
+    if (!p) throw badRequest("The parent task doesn't exist");
+    if (p.projectId !== v.project) {
+      if (prev && prev.parentId === parent) parent = null;
+      else throw badRequest("A sub-task must be in the same project as its parent");
+    }
+  }
   const start = v.start && v.due && v.start > v.due ? v.due : v.start;
   const archivedAt = v.archived ? toTs(v.archivedAt) ?? new Date() : null;
   const desc = v.desc ? cleanHtml(v.desc) : "";
@@ -339,7 +343,7 @@ export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: bool
       UPDATE tasks SET project_id = ${v.project}, key = ${key}, title = ${v.title}, description = ${desc},
         status = ${v.status}, priority = ${v.priority}, assignee_id = ${v.assignee}, start_date = ${start}, due_date = ${v.due},
         estimate = ${v.estimate}, recur = ${v.recur ?? null}, labels = ${v.labels}, deps = ${deps},
-        extra = ${db.json(extra as never)}, position = coalesce(${v.order ?? null}, position),
+        extra = ${db.json(extra as never)}, position = coalesce(${v.order ?? null}, position), parent_id = ${parent},
         archived_at = CASE WHEN ${archivedAt}::timestamptz IS NULL THEN NULL ELSE coalesce(archived_at, ${archivedAt}) END
       WHERE id = ${v.id}`;
   } else {
@@ -347,26 +351,22 @@ export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: bool
     const order = v.order ?? (await db<{ n: number }[]>`SELECT coalesce(max(position), 0) + 1 AS n FROM tasks WHERE project_id = ${v.project}`)[0].n;
     await db`
       INSERT INTO tasks (id, workspace_id, project_id, key, title, description, status, priority, assignee_id, created_by,
-        start_date, due_date, estimate, recur, labels, deps, extra, position, archived_at, created_at)
+        start_date, due_date, estimate, recur, labels, deps, extra, position, archived_at, created_at, parent_id)
       VALUES (${v.id}, ${ctx.workspaceId}, ${v.project}, ${v.key || null}, ${v.title}, ${desc}, ${v.status}, ${v.priority},
         ${v.assignee}, ${ctx.user.id}, ${start}, ${v.due}, ${v.estimate}, ${v.recur ?? null}, ${v.labels}, ${deps},
-        ${db.json(extra as never)}, ${order}, ${archivedAt}, ${created})`;
+        ${db.json(extra as never)}, ${order}, ${archivedAt}, ${created}, ${parent})`;
     if (opts.log) await logActivity(db, ctx, { verb: "created", taskId: v.id, projectId: v.project });
   }
 
-  // ---- subtasks: the list in the payload is authoritative
-  const subIds = v.subtasks.map((s) => s.id);
-  await db`DELETE FROM subtasks WHERE task_id = ${v.id} AND id <> ALL(${subIds}::text[])`;
-  for (const [i, s] of v.subtasks.entries()) {
-    const sExtra = splitExtra(s, ["id", "title", "done", "assignee", "due"]);
-    const r = await db`
-      INSERT INTO subtasks (id, task_id, title, done, assignee_id, due_date, extra, position)
-      VALUES (${s.id}, ${v.id}, ${s.title}, ${s.done}, ${s.assignee}, ${s.due}, ${db.json(sExtra as never)}, ${i})
-      ON CONFLICT (id) DO UPDATE SET title = excluded.title, done = excluded.done, assignee_id = excluded.assignee_id,
-        due_date = excluded.due_date, extra = excluded.extra, position = excluded.position
-      WHERE subtasks.task_id = ${v.id}
-      RETURNING id`;
-    if (!r.length) throw conflict(`Subtask id ${s.id} belongs to another task`);
+  // ---- archiving a task archives its sub-tasks; restoring it restores the ones archived with it
+  if (prev && !prev.archivedAt && archivedAt) {
+    await db`
+      WITH RECURSIVE sub AS (SELECT id FROM tasks WHERE parent_id = ${v.id} UNION ALL SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id)
+      UPDATE tasks SET archived_at = coalesce(archived_at, ${archivedAt}) WHERE id IN (SELECT id FROM sub)`;
+  } else if (prev?.archivedAt && !archivedAt) {
+    await db`
+      WITH RECURSIVE sub AS (SELECT id FROM tasks WHERE parent_id = ${v.id} UNION ALL SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id)
+      UPDATE tasks SET archived_at = NULL WHERE id IN (SELECT id FROM sub) AND archived_at = ${prev.archivedAt}`;
   }
 
   // ---- attachments: metadata records for files the SPA attached; detach removed ones
@@ -401,9 +401,15 @@ const STATUS_NAME: Record<string, string> = { backlog: "Backlog", todo: "To Do",
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export async function deleteTask(db: Db, ctx: Ctx, id: string) {
+  // already gone (e.g. removed with its parent in the same batch): nothing to do
+  if (!(await db`SELECT 1 FROM tasks WHERE id = ${id} AND workspace_id = ${ctx.workspaceId}`).length) return;
   await taskProject(db, ctx, id, true);
-  await db`DELETE FROM favorites WHERE entity_type = 'task' AND entity_id = ${id}`;
-  await db`UPDATE tasks SET deps = array_remove(deps, ${id}) WHERE workspace_id = ${ctx.workspaceId} AND ${id} = ANY(deps)`;
+  // the whole branch goes (sub-tasks cascade); clean references to every task in it
+  const branch = (await db<{ id: string }[]>`
+    WITH RECURSIVE b AS (SELECT id FROM tasks WHERE id = ${id} UNION ALL SELECT t.id FROM tasks t JOIN b ON t.parent_id = b.id)
+    SELECT id FROM b`).map((r) => r.id);
+  await db`DELETE FROM favorites WHERE entity_type = 'task' AND entity_id IN ${db(branch)}`;
+  for (const bid of branch) await db`UPDATE tasks SET deps = array_remove(deps, ${bid}) WHERE workspace_id = ${ctx.workspaceId} AND ${bid} = ANY(deps)`;
   await db`DELETE FROM tasks WHERE id = ${id}`;
 }
 
