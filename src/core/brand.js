@@ -77,6 +77,14 @@ function applyChrome() {
     link.href = API_BASE + BRAND.faviconUrl;
   }
   document.documentElement.style.setProperty('--brand', BRAND.primaryColor);
+  // installed-app name, colour and icon follow the branding (same-origin API only: a manifest's
+  // start_url must be on the app's own origin)
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', BRAND.primaryColor);
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', BRAND.productName);
+  if (API_ENABLED && !API_BASE && BRAND.loaded) {
+    const m = document.querySelector('link[rel="manifest"]');
+    if (m && m.getAttribute('href') !== '/api/branding/manifest') m.setAttribute('href', '/api/branding/manifest');
+  }
   let bar = document.getElementById('brand-banner');
   if (BRAND.maintenanceBanner) {
     if (!bar) {

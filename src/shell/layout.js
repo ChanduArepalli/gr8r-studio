@@ -4,6 +4,7 @@ import { ic, wsLogo } from '../core/icons.js';
 import { isDone, PSTAT } from '../core/constants.js';
 import { D, S, allTasks, mem, pColor, proj, team, teamsList, visibleProjects } from '../core/store.js';
 import { av } from '../ui/helpers.js';
+import { installState } from '../core/pwa.js';
 import { ROUTE_NAMES } from './render.js';
 import { skeleton } from './skeletons.js';
 import { pageHome } from '../pages/home.js';
@@ -152,6 +153,7 @@ export function renderSidebar() {
       </div>
     </div>
     <div class="side-bot">
+      ${installState() === 'available' ? `<button class="sitem" data-a="installApp" ${u.collapsed ? 'data-tip="Install app" data-tip-pos="right"' : ''}>${ic('monitor-down', 16)}<span>Install app</span></button>` : ''}
       <button class="sitem" data-a="pop" data-pop="help" ${u.collapsed ? 'data-tip="Help" data-tip-pos="right"' : ''}>${ic('circle-help', 16)}<span>Help & resources</span></button>
       ${sItem('settings', 'Settings', 'settings')}
       <button class="sitem" data-a="pop" data-pop="user" style="height:36px" ${u.collapsed ? 'data-tip="Profile" data-tip-pos="right"' : ''}>${av(d.me, 'presence', false)}<span class="trunc" style="color:var(--text);font-weight:500">${esc(S.prefs.name)}</span><span class="ct">${ic('chevrons-up-down', 13)}</span></button>

@@ -11,6 +11,7 @@ import { localTime, normalizeTz, tzOptions } from '../core/timezones.js';
 import { telegramSection } from '../features/telegram.js';
 import { labelsSection, statusesSection } from '../features/workflow.js';
 import { SHORTCUTS } from '../overlays/modals.js';
+import { appSection } from '../features/app-install.js';
 
 export const SET_NAV = [
   [
@@ -49,6 +50,7 @@ export const SET_NAV = [
       ['profile', 'Profile', 'user'],
       ['preferences', 'Preferences', 'sliders-horizontal'],
       ['shortcuts', 'Keyboard shortcuts', 'keyboard'],
+      ['app', 'Desktop app', 'monitor-down'],
     ],
   ],
   [
@@ -331,6 +333,8 @@ export function settingsBody(sec, title) {
         ) +
         srow('Confirm before deleting tasks', '', tog('confirmDel', P.confirmDel !== false))
       );
+    case 'app':
+      return appSection(H);
     case 'shortcuts':
       return (
         H('Move faster with the keyboard.') +

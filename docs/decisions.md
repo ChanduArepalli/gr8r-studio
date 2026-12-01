@@ -54,6 +54,8 @@ Each entry: the decision, why, and what it costs. Add new entries at the bottom.
 
 24. **Time zones are stored as IANA ids.** Offsets are computed live from the browser, so daylight-saving zones (Sydney, Melbourne, Adelaide, Hobart) are right all year.
 
+25. **Desktop app = installable PWA, not Electron.** A PWA installs from the browser in one click, updates with every deploy and adds no second codebase or code signing. The service worker never caches API responses, so permissions, sessions and private projects behave exactly as on the website.
+
 ## Known limitations
 
 - **Email** needs at least one provider added by a super admin (Platform → Email → Providers); until then, emails are only logged. Notification emails are not retried once a send has failed (the failure is visible in the delivery log).

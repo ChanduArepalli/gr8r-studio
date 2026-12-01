@@ -54,6 +54,8 @@ import './features/archive.js';
 import './actions/teams.js';
 import './actions/telegram.js';
 import './actions/workflow.js';
+import './actions/pwa.js';
+import { initPwa } from './core/pwa.js';
 import './actions/archive.js';
 import { S, D } from './core/store.js';
 import { A } from './actions/actions.js';
@@ -79,6 +81,7 @@ import { toast, preloadToasts } from './ui/toast.js';
   if (authRoutes.includes(h)) S.ui.auth = h;
   else if (h && ROUTE_NAMES[h]) S.ui.route = h;
   else S.ui.route = S.prefs.home || 'home';
+  initPwa(() => render());
   await loadBranding();
   if (API_ENABLED) {
     configureSync({ render, toast, openSecurity });

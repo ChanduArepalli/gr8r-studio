@@ -2,6 +2,18 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Install as a desktop app (PWA)
+
+Requested: "install as desktop app".
+
+- The app is now an installable web app: a web manifest, app icons (192, 512, maskable, Apple touch icon) and a service worker.
+- **Install button:** in Chrome and Edge, an **Install app** item appears in the sidebar, and Settings → Desktop app has an **Install app** button. Safari (Mac: File → Add to Dock; iPhone/iPad: Share → Add to Home Screen) gets step-by-step instructions. Firefox users are told to use another browser.
+- The installed app opens in its own window, with shortcuts to My Tasks and Inbox.
+- **Branding:** `GET /api/branding/manifest` builds the manifest from the branding settings (name, colour, uploaded or generated icon), so a rename in the admin console reaches the installed app. A static `manifest.webmanifest` is used when there is no API (demo builds) or the API is on another origin.
+- **Service worker:** pages are network first with the cached app shell as an offline fallback; fingerprinted `/assets` are cache first. `/api`, `/admin` and `/_next` are never cached, so data always comes live from the server.
+- No proxy changes are needed: the existing CSP (`default-src 'self'`) already allows the manifest and the worker, and nginx serves `sw.js` with `no-cache`.
+- Tested in Chromium: no installability errors (DevTools protocol), worker registered, install flow, and the sidebar item hides after install.
+
 ## 2026-12-01 — Workspace-managed labels and statuses; India and Australia time zones
 
 Requested: a way to add, rename and edit labels and statuses, and time zones for India and Australia.
