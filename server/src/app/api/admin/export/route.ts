@@ -18,6 +18,8 @@ export const GET = route(async (req: NextRequest) => {
   const sections: [string, ReturnType<typeof db>][] = [
     ["members", db`SELECT u.id, u.email, u.name, u.title, m.role, m.status, m.team_id, m.joined_at FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ${ws} ORDER BY m.joined_at`],
     ["teams", db`SELECT id, name, icon, color, description, created_at FROM teams WHERE workspace_id = ${ws}`],
+    ["labels", db`SELECT * FROM workspace_labels WHERE workspace_id = ${ws}`],
+    ["statuses", db`SELECT * FROM workspace_statuses WHERE workspace_id = ${ws}`],
     ["projects", db`SELECT p.*, coalesce((SELECT array_agg(user_id) FROM project_members WHERE project_id = p.id), '{}') AS members FROM projects p WHERE workspace_id = ${ws}`],
     ["tasks", db`SELECT id, project_id, key, title, description, status, priority, assignee_id, created_by, start_date, due_date, estimate, recur, labels, deps, position, completed_at, archived_at, created_at, updated_at FROM tasks WHERE workspace_id = ${ws} ORDER BY created_at`],
     ["comments", db`SELECT c.id, c.task_id, c.author_id, c.body, c.reactions, c.created_at, c.edited_at FROM comments c JOIN tasks t ON t.id = c.task_id WHERE t.workspace_id = ${ws} ORDER BY c.created_at`],

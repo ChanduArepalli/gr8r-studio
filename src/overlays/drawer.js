@@ -10,6 +10,7 @@ import { cellAssignee, cellDue, cellPrio, cellProject, cellStatus } from '../com
 import { modalHtml } from './modals.js';
 import { popHtml } from './popovers.js';
 import { paletteHtml } from './palette.js';
+import { isDone } from '../core/constants.js';
 
 export function renderLayer() {
   const u = S.ui;
@@ -59,7 +60,7 @@ export function drawerHtml(t) {
     <div class="drawer-h">
       <button class="pillbtn" data-a="go" data-r="project" data-id="${p.id}" data-tab="board" style="font-size:12.5px"><span class="pdot" style="--c:${pColor(p)}"></span>${esc(p.name)}</button>${crumbs(ups0)}<span class="faint">/</span><span class="mono faint" style="font-size:11.5px;padding:0 6px;white-space:nowrap">${t.key}</span>
       <span class="sp"></span>
-      <button class="btn btn-sm ${t.status === 'done' ? 'btn-secondary' : 'btn-ghost'}" data-a="toggleDone" data-id="${t.id}" style="${t.status === 'done' ? 'color:var(--green)' : ''}">${ic(t.status === 'done' ? 'circle-check' : 'circle', 14)}<span class="hide-m">${t.status === 'done' ? 'Completed' : 'Mark complete'}</span></button>
+      <button class="btn btn-sm ${isDone(t) ? 'btn-secondary' : 'btn-ghost'}" data-a="toggleDone" data-id="${t.id}" style="${isDone(t) ? 'color:var(--green)' : ''}">${ic(isDone(t) ? 'circle-check' : 'circle', 14)}<span class="hide-m">${isDone(t) ? 'Completed' : 'Mark complete'}</span></button>
       <button class="ibtn ibtn-sm" data-a="toggleFavTask" data-id="${t.id}" data-tip="${t.fav ? 'Unfavorite' : 'Favorite'}" aria-pressed="${t.fav}" aria-label="Favorite" style="${t.fav ? 'color:var(--amber)' : ''}">${ic('star', 15)}</button>
       <button class="ibtn ibtn-sm" data-a="copyLink" data-id="${t.id}" data-tip="Copy link" aria-label="Copy link">${ic('link', 15)}</button>
       <button class="ibtn ibtn-sm hide-m" data-a="toggleDrawerFull" data-tip="${u.drawerFull ? 'Side panel' : 'Full page'}" aria-label="Toggle full page">${ic(u.drawerFull ? 'minimize-2' : 'maximize-2', 15)}</button>
@@ -67,7 +68,7 @@ export function drawerHtml(t) {
       <button class="ibtn ibtn-sm" data-a="closeDrawer" data-tip="Close  Esc" aria-label="Close">${ic('x', 16)}</button>
     </div>
     <div class="drawer-b" data-keep="drawer:${t.id}">${`
-      ${t.status === 'done' ? `<div class="alert ok" style="margin-bottom:12px">${ic('circle-check', 15)}<span>Completed ${t.completedAt ? ago(t.completedAt) : ''}. <button class="link" data-a="toggleDone" data-id="${t.id}">Reopen task</button></span></div>` : isOver(t) ? `<div class="alert danger" style="margin-bottom:12px">${ic('clock-alert', 15)}<span>Overdue by ${-diffD(parse(t.due), TODAY)} day${-diffD(parse(t.due), TODAY) > 1 ? 's' : ''}. <button class="link" data-a="pop" data-pop="date" data-field="due" data-id="${t.id}">Reschedule</button></span></div>` : ''}
+      ${isDone(t) ? `<div class="alert ok" style="margin-bottom:12px">${ic('circle-check', 15)}<span>Completed ${t.completedAt ? ago(t.completedAt) : ''}. <button class="link" data-a="toggleDone" data-id="${t.id}">Reopen task</button></span></div>` : isOver(t) ? `<div class="alert danger" style="margin-bottom:12px">${ic('clock-alert', 15)}<span>Overdue by ${-diffD(parse(t.due), TODAY)} day${-diffD(parse(t.due), TODAY) > 1 ? 's' : ''}. <button class="link" data-a="pop" data-pop="date" data-field="due" data-id="${t.id}">Reschedule</button></span></div>` : ''}
       <textarea class="ttl-edit" id="d-title" rows="1" data-autosize data-blur="commitDrawerTitle" data-key-enter="blur" data-id="${t.id}" aria-label="Task title">${esc(t.title)}</textarea>
       <dl class="kv" style="margin-top:12px;${u.drawerFull ? 'grid-template-columns:112px minmax(0,1fr) 112px minmax(0,1fr)' : ''}">
         ${prop('circle-dot', 'Status', cellStatus(t))}
@@ -102,7 +103,7 @@ export function drawerHtml(t) {
         ${subs
           .map(s => {
             const k = subStats(s);
-            const done = s.status === 'done';
+            const done = isDone(s);
             return `<div class="subt ${done ? 'done' : ''}${fxc('added', s.id)}${fxc('done', s.id)}"><input type="checkbox" class="check" ${done ? 'checked' : ''} data-a="toggleDone" data-id="${s.id}" aria-label="${done ? 'Reopen' : 'Complete'} ${esc(s.title)}"><span class="mono faint" style="font-size:11px;flex-shrink:0">${s.key}</span><button class="s" data-a="openTask" data-id="${s.id}">${esc(s.title)}</button>${k.n ? `<span class="meta-mini" data-tip="${k.done} of ${k.n} sub-tasks done">${ic('list-tree', 11)}${k.done}/${k.n}</span>` : ''}${s.due ? `<span class="due ${!done && diffD(parse(s.due), TODAY) < 0 ? 'over' : ''}">${ic('calendar', 12)}${relDate(s.due)}</span>` : ''}${s.assignee ? av(s.assignee, 'sm') : ''}<button class="ibtn ibtn-xs x" data-a="openTask" data-id="${s.id}" aria-label="Open ${esc(s.title)}" tabindex="-1">${ic('chevron-right', 14)}</button></div>`;
           })
           .join('')}

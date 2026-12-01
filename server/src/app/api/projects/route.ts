@@ -26,8 +26,8 @@ export const GET = route(async (req: NextRequest) => {
   const ids = rows.map((r) => r.id);
   const stats = ids.length
     ? await db<{ projectId: string; total: number; done: number; overdue: number }[]>`
-        SELECT project_id, count(*)::int AS total, count(*) FILTER (WHERE status = 'done')::int AS done,
-               count(*) FILTER (WHERE status <> 'done' AND due_date < current_date)::int AS overdue
+        SELECT project_id, count(*)::int AS total, count(*) FILTER (WHERE status_category = 'done')::int AS done,
+               count(*) FILTER (WHERE status_category <> 'done' AND due_date < current_date)::int AS overdue
         FROM tasks WHERE project_id IN ${db(ids)} AND archived_at IS NULL GROUP BY project_id`
     : [];
   const sm = new Map(stats.map((s) => [s.projectId, s]));

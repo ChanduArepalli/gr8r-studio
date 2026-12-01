@@ -3,7 +3,7 @@ import { BRAND } from '../core/brand.js'; /* gr8r:brand */
    SHELL: render loop, router, sidebar, topbar, skeletons, filter engine
    ===================================================================== */
 import { $, $$ } from '../core/utils.js';
-import { D, S, mem, proj, team } from '../core/store.js';
+import { D, mem, proj, S, syncWorkflow, team } from '../core/store.js';
 import { applyPrefs } from '../core/theme.js';
 import { enhanceSelects, selectMenu } from '../ui/select.js';
 import { renderShell } from './layout.js';
@@ -124,6 +124,7 @@ export function makeFocusable() {
   }
 }
 export function render() {
+  syncWorkflow(); // statuses/labels edited in Settings take effect everywhere
   applyPrefs();
   const prevOv = render._ov || {};
   const ov = { pop: !!S.ui.pop, modals: S.ui.modals.length, drawer: S.ui.drawer, pal: !!S.ui.palette, sub: !!S.ui.subOpen };

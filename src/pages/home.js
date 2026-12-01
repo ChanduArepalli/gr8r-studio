@@ -5,6 +5,7 @@ import { D, S, allTasks, canSee, isOver, pColor, progressOf, proj, visibleProjec
 import { av, avStack, empty, pIcon, pStatus, prIcon, progBar } from '../ui/helpers.js';
 import { sortTasks } from '../shell/view-engine.js';
 import { actHtml, miniRow } from '../components/task-list.js';
+import { isDone } from '../core/constants.js';
 
 export function pageHome() {
   const h = new Date().getHours();
@@ -12,18 +13,18 @@ export function pageHome() {
   const all = allTasks();
   const mineAll = all.filter(t => t.assignee === D().me);
   const activeP = visibleProjects().filter(p => canSee(p) && p.status !== 'complete');
-  const open = all.filter(t => t.status !== 'done');
-  const doneWk = all.filter(t => t.status === 'done' && t.completedAt && Date.now() - t.completedAt < 7 * DAY);
+  const open = all.filter(t => !isDone(t));
+  const doneWk = all.filter(t => isDone(t) && t.completedAt && Date.now() - t.completedAt < 7 * DAY);
   const over = all.filter(isOver);
   const tab = S.ui.homeTab;
   const lists = {
     upcoming: sortTasks(
-      mineAll.filter(t => t.status !== 'done' && !isOver(t)),
+      mineAll.filter(t => !isDone(t) && !isOver(t)),
       { f: 'due', dir: 1 },
     ),
     overdue: mineAll.filter(isOver),
     completed: sortTasks(
-      mineAll.filter(t => t.status === 'done'),
+      mineAll.filter(t => isDone(t)),
       { f: 'updated', dir: 1 },
     ),
   };

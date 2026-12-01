@@ -50,6 +50,10 @@ Each entry: the decision, why, and what it costs. Add new entries at the bottom.
 
 22. **Each sync op runs on its own savepoint's handle.** postgres.js tracks errors per transaction scope; ops used to issue queries on the outer handle, so any database-level error (duplicate value, tree rule) failed the whole batch at COMMIT. Now only the failing op is rejected.
 
+23. **Statuses and labels belong to the workspace, and "done" is a category.** Each status has a category (not started, active, done), and every rule about completion reads the category, not the name or id. So teams can rename "Done" or add "Shipped" without breaking overdue counts, reminders or progress. Default ids (`backlog` … `done`) are kept, so existing tasks and integrations need no data change. Per-project workflows can be added later on the same tables.
+
+24. **Time zones are stored as IANA ids.** Offsets are computed live from the browser, so daylight-saving zones (Sydney, Melbourne, Adelaide, Hobart) are right all year.
+
 ## Known limitations
 
 - **Email** needs at least one provider added by a super admin (Platform → Email → Providers); until then, emails are only logged. Notification emails are not retried once a send has failed (the failure is visible in the delivery log).

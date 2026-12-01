@@ -4,7 +4,7 @@ import { hooks as syncHooks } from '../core/store.js'; /* gr8r:api */
    ACTIONS · INPUT HANDLERS · DRAG & DROP · KEYBOARD · INIT
    ===================================================================== */
 import { $, $$, TODAY, addD, dOff, esc, fmtDate, iso, parse, uid } from '../core/utils.js';
-import { PR, PSTAT, ST } from '../core/constants.js';
+import { doneId, doneIds, isDone, isDoneId, openId, PR, PSTAT, ST } from '../core/constants.js';
 import { seed } from '../data/seed.js';
 import {
   D,
@@ -94,13 +94,13 @@ export function applyPatch(t, patch) {
     if (JSON.stringify(old) === JSON.stringify(nv)) continue;
     t[k] = nv;
     if (k === 'status') {
-      if (nv === 'done') {
+      if (isDoneId(nv) && !isDoneId(old)) {
         t.completedAt = Date.now();
         t.prevStatus = old;
         logAct('completed', t);
         fxSet({ done: t.id });
-      } else logAct('moved', t, `from ${ST[old].name} to ${ST[nv].name}`);
-      if (nv === 'done' && t.recur && t.due) {
+      } else logAct('moved', t, `from ${ST[old]?.name || old} to ${ST[nv]?.name || nv}`);
+      if (isDoneId(nv) && !isDoneId(old) && t.recur && t.due) {
         const nd = iso(addD(parse(t.due), RECUR_DAYS[t.recur] || 7));
         cloneTask(t, { status: 'todo', due: nd, start: nd, attachments: [], fav: t.fav }, { status: 'todo' });
         msgs.push(`Next “${t.title}” scheduled for ${fmtDate(nd)}`);
@@ -238,10 +238,10 @@ A.goTasks = el => {
   v.mode = 'list';
   v.filters =
     f === 'open'
-      ? [{ f: 'status', op: 'not', v: ['done'] }]
+      ? [{ f: 'status', op: 'not', v: doneIds() }]
       : f === 'done'
         ? [
-            { f: 'status', op: 'is', v: ['done'] },
+            { f: 'status', op: 'is', v: doneIds() },
             { f: 'updated', op: 'is', v: ['7'] },
           ]
         : f === 'overdue'
@@ -433,10 +433,11 @@ A.toggleDrawerFull = () => {
 A.toggleDone = el => {
   const t = task(el.dataset.id);
   if (!t) return;
-  const wasDone = t.status === 'done';
+  const wasDone = isDone(t);
   S.ui.pop = null;
-  updateTask(t.id, { status: wasDone ? (t.prevStatus && t.prevStatus !== 'done' ? t.prevStatus : 'todo') : 'done' });
-  if (!wasDone && !S.ui.offline) toast(`Completed “${t.title}”`, { action: 'Undo', onAction: () => updateTask(t.id, { status: t.prevStatus || 'todo' }) });
+  const back = () => (t.prevStatus && ST[t.prevStatus] && !isDoneId(t.prevStatus) ? t.prevStatus : openId());
+  updateTask(t.id, { status: wasDone ? back() : doneId() });
+  if (!wasDone && !S.ui.offline) toast(`Completed “${t.title}”`, { action: 'Undo', onAction: () => updateTask(t.id, { status: back() }) });
 };
 A.toggleFavTask = el => {
   const t = task(el.dataset.id);
@@ -1182,11 +1183,11 @@ A.colDoneAll = el => {
     return;
   }
   const snap = snapshot();
-  if (mutate(() => ts.forEach(t => applyPatch(t, { status: 'done' }))))
+  if (mutate(() => ts.forEach(t => applyPatch(t, { status: doneId() }))))
     toast(`Marked ${ts.length} tasks as done`, { action: 'Undo', onAction: () => restore(snap) });
 };
 A.colArchive = () => {
-  const ts = colTasks(S.ui.pop.key, 'done');
+  const ts = colTasks(S.ui.pop.key, S.ui.pop.id).filter(isDone);
   S.ui.pop = null;
   const snap = snapshot();
   if (mutate(() => ts.forEach(t => archiveBranch(t)))) toast(`Archived ${ts.length} completed tasks`, { action: 'Undo', onAction: () => restore(snap) });
@@ -1586,7 +1587,7 @@ A.assignToMember = el => {
 A.removeMember = el => {
   const m = mem(el.dataset.id);
   S.ui.pop = null;
-  const n = allTasks().filter(t => t.assignee === m.id && t.status !== 'done').length;
+  const n = allTasks().filter(t => t.assignee === m.id && !isDone(t)).length;
   confirmDlg({
     title: `Remove ${m.name}?`,
     body: `${esc(m.name)} will lose access to ${esc(D().ws.name)} immediately.${n ? ` Their <b>${n} open task${n > 1 ? 's' : ''}</b> will become unassigned.` : ''}`,

@@ -7,7 +7,9 @@ import { D, S, me } from '../core/store.js';
 import { av, pIcon } from '../ui/helpers.js';
 import { permsTable, teamsGrid } from './members.js';
 import { page404 } from './errors.js';
+import { localTime, normalizeTz, tzOptions } from '../core/timezones.js';
 import { telegramSection } from '../features/telegram.js';
+import { labelsSection, statusesSection } from '../features/workflow.js';
 import { SHORTCUTS } from '../overlays/modals.js';
 
 export const SET_NAV = [
@@ -27,6 +29,8 @@ export const SET_NAV = [
       ['teams', 'Teams', 'users-round'],
       ['projects', 'Projects', 'folder-kanban'],
       ['permissions', 'Permissions', 'shield'],
+      ['statuses', 'Statuses', 'circle-dot'],
+      ['labels', 'Labels', 'tag'],
     ],
   ],
   [
@@ -167,8 +171,8 @@ export function settingsBody(sec, title) {
         H('How dates and times appear across the workspace.') +
         srow(
           'Time zone',
-          'Used for due dates and reminders.',
-          sel('tz', ['(GMT-08:00) Pacific Time', '(GMT-05:00) Eastern Time', '(GMT+00:00) London', '(GMT+01:00) Berlin', '(GMT+08:00) Singapore'], P.tz),
+          `Your local time zone. It's ${esc(localTime(normalizeTz(P.tz)))} there now.`,
+          sel('tz', tzOptions(normalizeTz(P.tz)), normalizeTz(P.tz)),
         ) +
         srow(
           'Date format',
@@ -216,6 +220,10 @@ export function settingsBody(sec, title) {
         `<div class="row" style="margin-bottom:12px"><button class="btn btn-primary" data-a="invite">${ic('user-plus', 14)}Invite member</button><button class="btn btn-secondary" data-a="go" data-r="members">Open member directory</button></div>
       <div class="panel" style="overflow:hidden">${d.members.map(m => `<div class="mini" style="min-height:52px;cursor:default" data-ctx="member" data-id="${m.id}">${av(m.id, 'md', false)}<div class="grow"><div style="font-weight:500">${esc(m.name)}</div><div class="faint" style="font-size:12px">${esc(m.email)}</div></div>${m.status === 'invited' ? '<span class="badge amber">Invited</span>' : ''}${m.role === 'Owner' ? `<span class="pillbtn">${ic('crown', 13)}Owner</span>` : `<button class="pillbtn bordered" data-a="pop" data-pop="role" data-id="${m.id}">${m.role}${ic('chevron-down', 12)}</button>`}<button class="ibtn ibtn-sm" data-a="ctxBtn" data-ctx="member" data-id="${m.id}" aria-label="Options">${ic('ellipsis', 14)}</button></div>`).join('')}</div>`
       );
+    case 'statuses':
+      return statusesSection(H);
+    case 'labels':
+      return labelsSection(H);
     case 'teams':
       return H('Teams group people and projects.') + teamsGrid();
     case 'projects': {

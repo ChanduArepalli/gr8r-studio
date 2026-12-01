@@ -81,6 +81,78 @@ export async function deleteTeam(db: Db, ctx: Ctx, id: string) {
   await auditCtx(db, ctx, "team.deleted", { type: "team", id });
 }
 
+/* ================================================================== labels + statuses (workflow) */
+export const PALETTE = ["gray", "blue", "teal", "green", "amber", "orange", "red", "rose", "violet", "st-backlog", "st-todo", "st-progress", "st-review", "st-done"] as const;
+const WfId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/, "Use lowercase letters, numbers, - or _");
+const LabelIn = z.object({ id: WfId, name: z.string().trim().min(1).max(40).regex(/^[^<>"]+$/, 'Names can\'t contain < > or "'), c: z.enum(PALETTE).default("gray"), order: z.number().finite().optional() });
+const StatusIn = LabelIn.extend({ cat: z.enum(["not_started", "active", "done"]) });
+
+/** Labels: any writer can add one (e.g. from the label picker); renaming, recolouring and deleting need an admin. */
+export async function putLabel(db: Db, ctx: Ctx, raw: unknown) {
+  assertWriter(ctx);
+  const v = LabelIn.parse(raw);
+  const [cur] = await db<{ name: string; color: string }[]>`SELECT name, color FROM workspace_labels WHERE workspace_id = ${ctx.workspaceId} AND id = ${v.id}`;
+  if (cur && (cur.name !== v.name || cur.color !== v.c)) assertAdmin(ctx);
+  const [dupe] = await db`SELECT 1 FROM workspace_labels WHERE workspace_id = ${ctx.workspaceId} AND id <> ${v.id} AND lower(btrim(name)) = lower(${v.name})`;
+  if (dupe) throw conflict(`A label called "${v.name}" already exists`);
+  await db`
+    INSERT INTO workspace_labels (workspace_id, id, name, color, position)
+    VALUES (${ctx.workspaceId}, ${v.id}, ${v.name}, ${v.c}, coalesce(${v.order ?? null}, (SELECT coalesce(max(position), 0) + 1 FROM workspace_labels WHERE workspace_id = ${ctx.workspaceId})))
+    ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, color = excluded.color, position = coalesce(${v.order ?? null}, workspace_labels.position)`;
+  if (!cur) await auditCtx(db, ctx, "label.created", { type: "label", id: v.id }, { name: v.name });
+  return v.id;
+}
+
+export async function deleteLabel(db: Db, ctx: Ctx, id: string) {
+  assertAdmin(ctx);
+  await db`UPDATE tasks SET labels = array_remove(labels, ${id}) WHERE workspace_id = ${ctx.workspaceId} AND ${id} = ANY(labels)`;
+  const r = await db`DELETE FROM workspace_labels WHERE workspace_id = ${ctx.workspaceId} AND id = ${id} RETURNING id`;
+  if (r.length) await auditCtx(db, ctx, "label.deleted", { type: "label", id });
+}
+
+type StatusRow = { id: string; name: string; category: "not_started" | "active" | "done" };
+export const workspaceStatuses = (db: Db, ws: string) =>
+  db<StatusRow[]>`SELECT id, name, category FROM workspace_statuses WHERE workspace_id = ${ws} ORDER BY position, created_at`;
+
+/** Default open status ("todo" when the workspace still has it) and default done status. */
+export const openStatus = (sts: StatusRow[]) => sts.find((s) => s.id === "todo" && s.category === "not_started") ?? sts.find((s) => s.category === "not_started") ?? sts.find((s) => s.category !== "done")!;
+export const doneStatus = (sts: StatusRow[]) => sts.find((s) => s.id === "done" && s.category === "done") ?? sts.find((s) => s.category === "done")!;
+
+/** Statuses (admins): the workspace always keeps at least one "done" and one not-done status. */
+export async function putStatus(db: Db, ctx: Ctx, raw: unknown) {
+  assertAdmin(ctx);
+  const v = StatusIn.parse(raw);
+  const [dupe] = await db`SELECT 1 FROM workspace_statuses WHERE workspace_id = ${ctx.workspaceId} AND id <> ${v.id} AND lower(btrim(name)) = lower(${v.name})`;
+  if (dupe) throw conflict(`A status called "${v.name}" already exists`);
+  const [cur] = await db<{ category: string }[]>`SELECT category FROM workspace_statuses WHERE workspace_id = ${ctx.workspaceId} AND id = ${v.id}`;
+  await db`
+    INSERT INTO workspace_statuses (workspace_id, id, name, color, category, position)
+    VALUES (${ctx.workspaceId}, ${v.id}, ${v.name}, ${v.c}, ${v.cat}, coalesce(${v.order ?? null}, (SELECT coalesce(max(position), 0) + 1 FROM workspace_statuses WHERE workspace_id = ${ctx.workspaceId})))
+    ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, color = excluded.color, category = excluded.category,
+      position = coalesce(${v.order ?? null}, workspace_statuses.position)`;
+  await assertWorkflowValid(db, ctx.workspaceId);
+  await auditCtx(db, ctx, cur ? "status.updated" : "status.created", { type: "status", id: v.id }, { name: v.name, category: v.cat, ...(cur && cur.category !== v.cat ? { previousCategory: cur.category } : {}) });
+  return v.id;
+}
+
+export async function deleteStatus(db: Db, ctx: Ctx, id: string) {
+  assertAdmin(ctx);
+  const [{ n }] = await db<{ n: number }[]>`SELECT count(*)::int AS n FROM tasks WHERE workspace_id = ${ctx.workspaceId} AND status = ${id}`;
+  if (n) throw badRequest(`${n} task${n === 1 ? " still uses" : "s still use"} this status. Move ${n === 1 ? "it" : "them"} to another status first.`);
+  const r = await db`DELETE FROM workspace_statuses WHERE workspace_id = ${ctx.workspaceId} AND id = ${id} RETURNING id`;
+  if (!r.length) return;
+  await assertWorkflowValid(db, ctx.workspaceId);
+  await auditCtx(db, ctx, "status.deleted", { type: "status", id });
+}
+
+async function assertWorkflowValid(db: Db, ws: string) {
+  const [c] = await db<{ done: number; open: number }[]>`
+    SELECT count(*) FILTER (WHERE category = 'done')::int AS done, count(*) FILTER (WHERE category <> 'done')::int AS open
+    FROM workspace_statuses WHERE workspace_id = ${ws}`;
+  if (!c.done) throw badRequest("Keep at least one status in the Done category");
+  if (!c.open) throw badRequest("Keep at least one status that isn't Done");
+}
+
 /* ================================================================== members */
 export const MemberIn = z.object({
   id: zId,
@@ -272,7 +344,7 @@ export const TaskIn = z.object({
   key: z.string().max(24).regex(/^[A-Z][A-Z0-9]{1,9}-\d{1,9}$/, "Invalid task key").optional().or(z.literal("")),
   project: zId,
   title: z.string().trim().min(1).max(300),
-  status: z.enum(["backlog", "todo", "progress", "review", "done"]).default("todo"),
+  status: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).default("todo"), // a workspace status id
   assignee: zRef,
   priority: z.enum(["urgent", "high", "medium", "low", "none"]).default("none"),
   due: zDate,
@@ -311,6 +383,13 @@ export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: bool
   }
   await assertProjectAccess(db, ctx, v.project, true);
   await assertMembers(db, ctx.workspaceId, [v.assignee]);
+  const statuses = await workspaceStatuses(db, ctx.workspaceId);
+  const st = statuses.find((s) => s.id === v.status);
+  if (!st) throw badRequest(`Unknown status "${v.status}"`);
+  if (v.labels.length) { // unknown labels (e.g. deleted meanwhile) are dropped
+    const known = new Set((await db<{ id: string }[]>`SELECT id FROM workspace_labels WHERE workspace_id = ${ctx.workspaceId}`).map((r) => r.id));
+    v.labels = v.labels.filter((l) => known.has(l));
+  }
 
   // parent: same workspace; a sub-task moved on its own to another project leaves its parent (becomes top level)
   let parent = v.parent ?? null;
@@ -386,18 +465,19 @@ export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: bool
       snippet: [v.due ? `Due ${v.due}` : null, v.priority !== "none" ? `${cap(v.priority)} priority` : null].filter(Boolean).join(" · ") || ref,
     });
   if (prev && prev.status !== v.status) {
-    const label = STATUS_NAME[v.status];
-    if (opts.log) await logActivity(db, ctx, { verb: v.status === "done" ? "completed" : "moved", taskId: v.id, projectId: v.project, extra: v.status === "done" ? "" : `to ${label}` });
+    const label = st.name;
+    const was = statuses.find((s) => s.id === prev.status);
+    const completed = st.category === "done" && was?.category !== "done";
+    if (opts.log) await logActivity(db, ctx, { verb: completed ? "completed" : "moved", taskId: v.id, projectId: v.project, extra: completed ? "" : `to ${label}` });
     const watchers = [prev.createdBy, v.assignee];
     await notify(db, ctx, watchers, {
-      type: "update", text: v.status === "done" ? "completed" : `moved to ${label}`, taskId: v.id, projectId: v.project,
-      snippet: v.status === "done" ? v.title : `${STATUS_NAME[prev.status]} → ${label}`,
+      type: "update", text: completed ? "completed" : `moved to ${label}`, taskId: v.id, projectId: v.project,
+      snippet: completed ? v.title : `${was?.name ?? prev.status} → ${label}`,
     });
   }
   return v.id;
 }
 
-const STATUS_NAME: Record<string, string> = { backlog: "Backlog", todo: "To Do", progress: "In Progress", review: "Review", done: "Done" };
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export async function deleteTask(db: Db, ctx: Ctx, id: string) {

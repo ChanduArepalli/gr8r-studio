@@ -134,7 +134,7 @@ const jobs: Job[] = [
         SELECT t.workspace_id, t.assignee_id, 'update', t.id, t.project_id, 'is due tomorrow', t.title,
                jsonb_build_object('dueNotice', t.due_date::text)
         FROM tasks t JOIN workspace_members m ON m.workspace_id = t.workspace_id AND m.user_id = t.assignee_id AND m.status = 'active'
-        WHERE t.status <> 'done' AND t.archived_at IS NULL AND t.due_date = current_date + 1
+        WHERE t.status_category <> 'done' AND t.archived_at IS NULL AND t.due_date = current_date + 1
           AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.task_id = t.id AND n.user_id = t.assignee_id
                           AND n.extra->>'dueNotice' = t.due_date::text)`;
       return { reminders: r.count };

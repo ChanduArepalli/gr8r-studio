@@ -3,7 +3,7 @@ import { z } from "zod";
 import { body, json, route, type RouteCtx } from "@/lib/http";
 import { withCtx } from "@/lib/handlers";
 import { loadTask, loadTasks } from "@/lib/model";
-import { putTask } from "@/lib/domain";
+import { doneStatus, openStatus, putTask, workspaceStatuses } from "@/lib/domain";
 import { current, genId } from "@/lib/resources";
 import { notFound } from "@/lib/errors";
 
@@ -19,7 +19,7 @@ export const GET = route(async (req: NextRequest, { params }: RouteCtx<{ id: str
 const SubIn = z.object({
   title: z.string().trim().min(1).max(300),
   done: z.boolean().optional(), // legacy checklist clients
-  status: z.enum(["backlog", "todo", "progress", "review", "done"]).optional(),
+  status: z.string().max(40).optional(), // a workspace status id
   priority: z.enum(["urgent", "high", "medium", "low", "none"]).optional(),
   assignee: z.string().nullable().optional(),
   due: z.string().nullable().optional(),
@@ -34,7 +34,9 @@ export const POST = route(async (req: NextRequest, { params }: RouteCtx<{ id: st
     const parent = await current(t, ctx, "task", id);
     const sid = genId("t");
     const { done, ...rest } = v;
-    await putTask(t, ctx, { ...rest, id: sid, project: parent.project, parent: id, status: v.status ?? (done ? "done" : "todo") }, { log: true });
+    const sts = await workspaceStatuses(t, ctx.workspaceId);
+    const status = v.status ?? (done ? doneStatus(sts) : openStatus(sts)).id;
+    await putTask(t, ctx, { ...rest, id: sid, project: parent.project, parent: id, status }, { log: true });
     return loadTask(t, ctx, sid);
   }), 201);
 });

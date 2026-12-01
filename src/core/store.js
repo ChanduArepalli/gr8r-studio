@@ -1,7 +1,8 @@
 /* ---------- store ---------- */
 import { TODAY, diffD, iso, parse, uid } from './utils.js';
-import { PCOLORS, TEAMS_SEED } from './constants.js';
+import { DEFAULT_LABELS, DEFAULT_STATUSES, isDone, openId, PCOLORS, setWorkflow, ST, TEAMS_SEED } from './constants.js';
 import { seed } from '../data/seed.js';
+import { browserTz } from './timezones.js';
 
 export const STORE_KEY = 'gr8r.v2';
 /* gr8r:api */
@@ -15,7 +16,7 @@ export const DEFAULT_PREFS = {
   weekStart: 1,
   dateFmt: 'MMM d',
   lang: 'English (US)',
-  tz: '(GMT-07:00) Pacific Time',
+  tz: browserTz(), // IANA id; older saved labels are converted by normalizeTz
   motion: 'system',
   home: 'home',
   openTasks: 'drawer',
@@ -152,7 +153,7 @@ export function branch(t) {
 export const height = t => branch(t).reduce((h, x) => Math.max(h, depthOf(x) - depthOf(t)), 0);
 export function subStats(t) {
   const k = kids(t);
-  const done = k.filter(x => x.status === 'done').length;
+  const done = k.filter(x => isDone(x)).length;
   return { n: k.length, done, pct: k.length ? Math.round((done / k.length) * 100) : 0 };
 }
 /** Can `t` (with its branch) be placed under `p`? Same project, not inside its own branch, ≤ 5 levels. */
@@ -162,8 +163,17 @@ export function canNest(t, p) {
   return depthOf(p) + 1 + height(t) <= MAX_DEPTH;
 }
 /** Converts checklist sub-tasks (older local data, the offline demo) into child tasks; fills parent/depth. */
+/** Keeps the runtime status/label lookups on the workspace's workflow (cheap; called on load and every render). */
+export function syncWorkflow(data = S?.data) {
+  if (!data) return;
+  if (!Array.isArray(data.statuses) || !data.statuses.length) data.statuses = DEFAULT_STATUSES.map(x => ({ ...x }));
+  if (!Array.isArray(data.labels)) data.labels = DEFAULT_LABELS.map(x => ({ ...x }));
+  setWorkflow(data.statuses, data.labels);
+}
 export function normalizeTree(data) {
   if (!data?.tasks) return data;
+  syncWorkflow(data);
+  for (const t of data.tasks) if (!ST[t.status]) t.status = openId(); // e.g. a status deleted while offline
   const ids = new Set(data.tasks.map(t => t.id));
   const add = [];
   for (const t of data.tasks) {
@@ -212,15 +222,15 @@ export function normalizeTree(data) {
   }
   return data;
 }
-export const isOver = t => t.due && t.status !== 'done' && diffD(parse(t.due), TODAY) < 0;
+export const isOver = t => t.due && !isDone(t) && diffD(parse(t.due), TODAY) < 0;
 export const commentsOf = tid => D().comments.filter(c => c.task === tid);
 export function progressOf(pid) {
   const ts = tasksOf(pid);
   if (!ts.length) return 0;
-  return Math.round((ts.filter(t => t.status === 'done').length / ts.length) * 100);
+  return Math.round((ts.filter(t => isDone(t)).length / ts.length) * 100);
 }
 export function taskProg(t) {
-  if (t.status === 'done') return 100;
+  if (isDone(t)) return 100;
   const s = subStats(t);
   if (s.n) return s.pct;
   return { backlog: 0, todo: 5, progress: 45, review: 80 }[t.status] || 0;

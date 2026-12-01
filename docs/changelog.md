@@ -2,6 +2,35 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Workspace-managed labels and statuses; India and Australia time zones
+
+Requested: a way to add, rename and edit labels and statuses, and time zones for India and Australia.
+
+**Scope:** labels and statuses are per workspace (every project shares one workflow). Per-project workflows can come later on the same tables.
+
+**Database (`007_workflow.sql`):**
+
+- New tables `workspace_statuses` (name, colour, category `not_started` | `active` | `done`, order) and `workspace_labels` (name, colour, order). Every workspace is seeded with the old defaults, so nothing changes until someone edits them. New workspaces are seeded by trigger.
+- Labels already used on tasks but not in the defaults are kept, as grey labels.
+- `tasks.status` is now text with a foreign key to the workspace's statuses (`ON UPDATE CASCADE`). A new `tasks.status_category` column is kept up to date by triggers, and completion (`completed_at`) follows the category, so a custom "Shipped" status in the Done category completes a task.
+- Tested on a fresh database and on an upgrade that has data.
+
+**API:**
+
+- `/api/state` returns `labels` and `statuses`, and sync accepts both collections.
+- Owners and admins manage statuses; anyone can add a label, and owners and admins rename, recolour and delete labels.
+- The workspace always keeps at least one Done status and one that isn't Done. A status still used by tasks can't be deleted until its tasks are moved.
+- Overdue, reminders, dashboards, workload and SCIM offboarding count by category, not by the `done` id.
+
+**App:**
+
+- New pages Settings → Statuses and Settings → Labels: rename inline, pick a colour, set the category, reorder, and delete. Deleting a status that is in use asks where to move its tasks.
+- The task label picker can create a label straight from what you typed.
+- Board columns, status menus, filters, "Mark complete" and progress all follow the workspace's statuses.
+- Names can't contain `< > "`.
+
+**Time zones:** Settings → Date & time lists real IANA zones with live offsets, including India (IST) and Australia (Perth, Darwin, Adelaide, Brisbane, Sydney/Canberra, Melbourne, Hobart, Lord Howe), sorted by current offset and shown with the local time. Older saved values are converted, and new users default to the browser's zone.
+
 ## 2026-12-01 — Nested sub-tasks (every sub-task is a task, up to 5 levels)
 
 Requested: each task can have sub-tasks, and each sub-task its own sub-tasks — as real tasks.

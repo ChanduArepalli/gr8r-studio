@@ -11,7 +11,7 @@ import { fromPg } from "./http";
 import * as d from "./domain";
 import { sendTemplate, appUrl } from "./mailer";
 
-const COLLECTIONS = ["teams", "members", "projects", "tasks", "comments", "files", "events", "savedViews", "activity", "notifs", "sessions"] as const;
+const COLLECTIONS = ["labels", "statuses", "teams", "members", "projects", "tasks", "comments", "files", "events", "savedViews", "activity", "notifs", "sessions"] as const;
 const SCALARS = ["ws", "plan", "projOrder", "recentSearches", "tfa", "notifPrefs", "prefs"] as const;
 type Collection = (typeof COLLECTIONS)[number];
 type Scalar = (typeof SCALARS)[number];
@@ -29,8 +29,8 @@ export const SyncBody = z.object({
 });
 export type SyncOp = z.infer<typeof SyncBody>["ops"][number];
 
-const PUT_ORDER: Collection[] = ["teams", "members", "projects", "tasks", "files", "comments", "events", "savedViews", "activity", "notifs"];
-const DEL_ORDER: Collection[] = ["notifs", "activity", "savedViews", "events", "comments", "files", "tasks", "projects", "members", "teams", "sessions"];
+const PUT_ORDER: Collection[] = ["labels", "statuses", "teams", "members", "projects", "tasks", "files", "comments", "events", "savedViews", "activity", "notifs"];
+const DEL_ORDER: Collection[] = ["notifs", "activity", "savedViews", "events", "comments", "files", "tasks", "projects", "members", "teams", "sessions", "labels", "statuses"]; // statuses last: their tasks were moved by earlier puts
 
 type Result = {
   applied: number;
@@ -91,6 +91,8 @@ export async function applySync(t: Tx, ctx: Ctx, ops: SyncOp[]): Promise<Result>
       const v: Record<string, unknown> = { ...op.v, id: op.id };
       await run(op, async (db) => {
         switch (c) {
+          case "labels": return d.putLabel(db, ctx, v);
+          case "statuses": return d.putStatus(db, ctx, v);
           case "teams": return d.putTeam(db, ctx, v);
           case "members": {
             const r = await d.putMember(db, ctx, v);
@@ -134,6 +136,8 @@ export async function applySync(t: Tx, ctx: Ctx, ops: SyncOp[]): Promise<Result>
     for (const op of dels.filter((o) => o.c === c)) {
       await run(op, async (db) => {
         switch (c) {
+          case "labels": return d.deleteLabel(db, ctx, op.id);
+          case "statuses": return d.deleteStatus(db, ctx, op.id);
           case "teams": return d.deleteTeam(db, ctx, op.id);
           case "members": return d.removeMember(db, ctx, op.id);
           case "projects": return d.deleteProject(db, ctx, op.id);

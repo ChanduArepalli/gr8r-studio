@@ -3,7 +3,7 @@ import { z } from "zod";
 import { body, json, route, type RouteCtx } from "@/lib/http";
 import { withCtx } from "@/lib/handlers";
 import { loadTask } from "@/lib/model";
-import { deleteTask, putTask } from "@/lib/domain";
+import { deleteTask, doneStatus, openStatus, putTask, workspaceStatuses } from "@/lib/domain";
 import { notFound } from "@/lib/errors";
 
 type P = RouteCtx<{ id: string; sid: string }>;
@@ -21,7 +21,13 @@ export const PATCH = route(async (req: NextRequest, { params }: P) => {
   return json(await withCtx(req, async (t, ctx) => {
     const cur = await child(t, ctx, id, sid);
     const { done, ...rest } = patch as { done?: boolean } & Record<string, unknown>;
-    const status = typeof done === "boolean" && rest.status === undefined ? (done ? "done" : cur.status === "done" ? "todo" : cur.status) : rest.status ?? cur.status;
+    let status = (rest.status as string | undefined) ?? cur.status;
+    if (typeof done === "boolean" && rest.status === undefined) { // legacy checklist clients
+      const sts = await workspaceStatuses(t, ctx.workspaceId);
+      const isDone = sts.find((s) => s.id === cur.status)?.category === "done";
+      if (done && !isDone) status = doneStatus(sts).id;
+      if (!done && isDone) status = openStatus(sts).id;
+    }
     await putTask(t, ctx, { ...cur, ...rest, status, id: sid });
     return loadTask(t, ctx, sid);
   }));

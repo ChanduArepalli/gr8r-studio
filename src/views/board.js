@@ -1,7 +1,7 @@
 /* ---------- BOARD ---------- */
 import { esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
-import { PR, STATUSES } from '../core/constants.js';
+import { isDone, PR, STATUSES } from '../core/constants.js';
 import { S, commentsOf, pColor, proj, subStats, task } from '../core/store.js';
 import { av, dueHtml, lbl, prIcon, progBar, stIcon } from '../ui/helpers.js';
 import { fxc } from '../shell/render.js';
@@ -11,10 +11,10 @@ export function kcard(t, opt = {}) {
   const ac = t.attachments.length;
   const ss = subStats(t);
   const p = proj(t.project);
-  return `<div class="kcard ${t.status === 'done' ? 'done' : ''}${fxc('done', t.id)}${fxc('added', t.id)}${fxc('moved', t.id)}" draggable="true" data-drag-card="${t.id}" data-a="openTask" data-id="${t.id}" data-ctx="task" role="button" tabindex="0" aria-label="${esc(t.title)}">
+  return `<div class="kcard ${isDone(t) ? 'done' : ''}${fxc('done', t.id)}${fxc('added', t.id)}${fxc('moved', t.id)}" draggable="true" data-drag-card="${t.id}" data-a="openTask" data-id="${t.id}" data-ctx="task" role="button" tabindex="0" aria-label="${esc(t.title)}">
     ${t.labels.length ? `<div class="labels">${t.labels.map(lbl).join('')}</div>` : ''}
     ${t.parent && task(t.parent) ? `<div class="faint trunc" style="font-size:11px;margin-bottom:3px" data-tip="Sub-task of ${esc(task(t.parent).title)}">${ic('corner-left-up', 11)} ${task(t.parent).key} · ${esc(task(t.parent).title)}</div>` : ''}
-    <div class="top">${t.status === 'done' ? `<span class="done-ic" style="margin:2px 7px 0 0;display:inline-flex" aria-label="Done">${stIcon('done', 14)}</span>` : ''}<div class="title">${esc(t.title)}</div></div>
+    <div class="top">${isDone(t) ? `<span class="done-ic" style="margin:2px 7px 0 0;display:inline-flex" aria-label="Done">${stIcon(t.status, 14)}</span>` : ''}<div class="title">${esc(t.title)}</div></div>
     ${ss.n ? `<div class="subp" data-tip="${ss.done} of ${ss.n} sub-tasks done">${ic('list-tree', 12)}<span class="num">${ss.done}/${ss.n}</span>${progBar(ss.pct, ss.pct === 100 ? 'green' : '')}</div>` : ''}
     <div class="meta">
       ${opt.showProj ? `<span class="m" data-tip="${esc(p.name)}"><span class="pdot" style="--c:${pColor(p)}"></span></span>` : ''}
@@ -26,7 +26,7 @@ export function kcard(t, opt = {}) {
       ${ac ? `<span class="m" aria-label="${ac} attachments">${ic('paperclip', 12)}${ac}</span>` : ''}
       <button class="m" data-a="pop" data-pop="assignee" data-id="${t.id}" style="margin-left:auto" aria-label="Assignee">${av(t.assignee, 'sm')}</button>
     </div>
-    <div class="hacts"><button class="ibtn ibtn-xs" data-a="toggleDone" data-id="${t.id}" data-tip="${t.status === 'done' ? 'Reopen' : 'Mark complete'}" aria-label="${t.status === 'done' ? 'Reopen' : 'Mark complete'}">${ic(t.status === 'done' ? 'rotate-ccw' : 'check', 13)}</button><button class="ibtn ibtn-xs" data-a="editTask" data-id="${t.id}" data-tip="Quick edit" aria-label="Quick edit">${ic('pencil', 12)}</button><button class="ibtn ibtn-xs" data-a="ctxBtn" data-ctx="task" data-id="${t.id}" aria-label="More">${ic('ellipsis', 13)}</button></div>
+    <div class="hacts"><button class="ibtn ibtn-xs" data-a="toggleDone" data-id="${t.id}" data-tip="${isDone(t) ? 'Reopen' : 'Mark complete'}" aria-label="${isDone(t) ? 'Reopen' : 'Mark complete'}">${ic(isDone(t) ? 'rotate-ccw' : 'check', 13)}</button><button class="ibtn ibtn-xs" data-a="editTask" data-id="${t.id}" data-tip="Quick edit" aria-label="Quick edit">${ic('pencil', 12)}</button><button class="ibtn ibtn-xs" data-a="ctxBtn" data-ctx="task" data-id="${t.id}" aria-label="More">${ic('ellipsis', 13)}</button></div>
   </div>`;
 }
 export function boardHtml(ts, key, opt = {}) {

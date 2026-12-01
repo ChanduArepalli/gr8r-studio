@@ -118,7 +118,7 @@ export async function applyUser(db: Db, ws: string, userId: string, v: { name?: 
     if (!v.active && m.role === "owner") throw new ScimError(400, "The workspace owner can't be deactivated via SCIM", "mutability");
     if (next !== m.status) {
       await db`UPDATE workspace_members SET status = ${next} WHERE workspace_id = ${ws} AND user_id = ${userId}`;
-      if (next === "deactivated") await db`UPDATE tasks SET assignee_id = NULL WHERE workspace_id = ${ws} AND assignee_id = ${userId} AND status <> 'done'`;
+      if (next === "deactivated") await db`UPDATE tasks SET assignee_id = NULL WHERE workspace_id = ${ws} AND assignee_id = ${userId} AND status_category <> 'done'`;
       await audit(db, { workspaceId: ws, action: next === "deactivated" ? "member.deactivated" : "member.reactivated", targetType: "user", targetId: userId, metadata: { via: "scim", token: tokenId } });
     }
   }

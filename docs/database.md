@@ -17,6 +17,7 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `004_email_integrations.sql` | email providers, routes, templates, log; notification email outbox; integration connections  |
 | `005_telegram.sql`           | Telegram account links, one-time link codes, Telegram delivery state                         |
 | `006_task_tree.sql`          | nested sub-tasks: `tasks.parent_id` + `depth`, tree rules, conversion of checklist sub-tasks |
+| `007_workflow.sql`           | workspace statuses and labels; `tasks.status` → text FK, `tasks.status_category`             |
 
 ## Conventions
 
@@ -83,6 +84,19 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `platform_settings`      | one row per group (`branding`, `email`, `storage`, `integrations`, `general`): `value` jsonb (validated by zod), `secrets` jsonb of AES-256-GCM ciphertexts, `version` |
 | `platform_assets`        | `logo`, `logo_dark`, `icon`, `favicon` as bytea (max 1 MB), mime type, sha256 (used as ETag/cache key)                                                                 |
 | `integration_deliveries` | connection delivery log: target (connection id), event, HTTP status, error, duration                                                                                   |
+
+## Workflow: statuses and labels (007)
+
+| Table                | Columns                                                                                 |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `workspace_statuses` | `(workspace_id, id)` PK, `name` (unique per workspace), `color`, `category`, `position` |
+| `workspace_labels`   | `(workspace_id, id)` PK, `name` (unique per workspace), `color`, `position`             |
+
+- `category` is `not_started`, `active` or `done`. Anything that means "complete" (completion time, overdue, reminders, progress, workload) uses `tasks.status_category`, never the status id.
+- `tasks.status` references `workspace_statuses (workspace_id, id)` with `ON UPDATE CASCADE`; an unknown status raises HINT `workflow` (API: 400).
+- Triggers: `tasks_category` sets `status_category` on insert/update; `workspace_statuses_category` re-categorises tasks (and their `completed_at`) when a status changes category; `workspaces_workflow` seeds defaults for new workspaces via `seed_workflow()`.
+- Colours are palette keys (`gray`, `blue`, `teal`, `green`, `amber`, `orange`, `red`, `rose`, `violet`, or the original `st-*` keys).
+- The old `task_status` enum is dropped.
 
 ## Nested sub-tasks (006)
 

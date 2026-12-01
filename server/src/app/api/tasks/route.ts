@@ -31,14 +31,14 @@ export const GET = route(async (req: NextRequest) => {
   const assignees = q.assignee?.map((a) => (a === "me" ? ctx.user.id : a));
   const where = db`
     ${q.project ? db`AND t.project_id IN ${db(q.project)}` : db``}
-    ${q.status ? db`AND t.status = ANY(${q.status}::task_status[])` : db``}
+    ${q.status ? db`AND t.status = ANY(${q.status}::text[])` : db``}
     ${q.priority ? db`AND t.priority = ANY(${q.priority}::task_priority[])` : db``}
     ${assignees ? db`AND (t.assignee_id = ANY(${assignees.filter((a) => a !== "none")}::text[])
                       ${assignees.includes("none") ? db`OR t.assignee_id IS NULL` : db``})` : db``}
     ${q.label ? db`AND t.labels && ${q.label}::text[]` : db``}
     ${q.dueFrom ? db`AND t.due_date >= ${q.dueFrom}` : db``}
     ${q.dueTo ? db`AND t.due_date <= ${q.dueTo}` : db``}
-    ${q.overdue === "true" ? db`AND t.status <> 'done' AND t.due_date < current_date` : db``}
+    ${q.overdue === "true" ? db`AND t.status_category <> 'done' AND t.due_date < current_date` : db``}
     ${q.archived === "all" ? db`` : q.archived === "true" ? db`AND t.archived_at IS NOT NULL` : db`AND t.archived_at IS NULL`}
     ${q.q ? db`AND (t.search @@ websearch_to_tsquery('simple', ${q.q}) OR t.title ILIKE ${"%" + q.q + "%"})` : db``}`;
   return json({ tasks: await loadTasks(db, ctx, where, q.limit) });

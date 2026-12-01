@@ -6,7 +6,7 @@
 import { S, hooks, DEFAULT_PREFS, normalizeTree } from './store.js';
 import { api, API_BASE, State, ApiError } from './api.js';
 
-const COLLS = ['teams', 'members', 'projects', 'tasks', 'files', 'comments', 'events', 'savedViews', 'activity', 'notifs', 'sessions'];
+const COLLS = ['labels', 'statuses', 'teams', 'members', 'projects', 'tasks', 'files', 'comments', 'events', 'savedViews', 'activity', 'notifs', 'sessions'];
 const SCALARS = {
   ws: d => d.ws && { name: d.ws.name, url: d.ws.url, c: d.ws.c, brand: !!d.ws.brand },
   plan: d => d.plan,

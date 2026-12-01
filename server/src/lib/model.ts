@@ -135,7 +135,7 @@ export async function loadProject(db: Db, ctx: Ctx, id: string) {
 export async function loadState(db: Db, ctx: Ctx, currentSessionId: string) {
   const wsId = ctx.workspaceId;
   const vis = visibleProjects(db, ctx);
-  const [ws, workspaces, members, teams, projects, tasks, comments, activity, notifs, files, events, views, sessions, invoices, user] =
+  const [ws, workspaces, members, teams, projects, tasks, comments, activity, notifs, files, events, views, sessions, invoices, user, labels, statuses] =
     await Promise.all([
       db`SELECT id, name, url, color, brand, plan FROM workspaces WHERE id = ${wsId}`,
       db`SELECT w.id, w.name, w.color, w.plan, w.brand, w.url FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
@@ -165,6 +165,8 @@ export async function loadState(db: Db, ctx: Ctx, currentSessionId: string) {
          WHERE user_id = ${ctx.user.id} AND revoked_at IS NULL AND expires_at > now() ORDER BY last_used_at DESC`,
       db`SELECT id, issued_on, amount_cents, currency, status FROM invoices WHERE workspace_id = ${wsId} ORDER BY issued_on DESC`,
       db`SELECT prefs, notif_prefs, recent_searches, totp_enabled_at IS NOT NULL AS tfa_enabled FROM users WHERE id = ${ctx.user.id}`,
+      db<{ id: string; name: string; color: string; position: number }[]>`SELECT id, name, color, position FROM workspace_labels WHERE workspace_id = ${wsId} ORDER BY position, created_at`,
+      db<{ id: string; name: string; color: string; category: string; position: number }[]>`SELECT id, name, color, category, position FROM workspace_statuses WHERE workspace_id = ${wsId} ORDER BY position, created_at`,
     ]);
 
   const w = ws[0];
@@ -180,6 +182,8 @@ export async function loadState(db: Db, ctx: Ctx, currentSessionId: string) {
       me: ctx.user.id,
       members: members.map(toMember),
       teams: teams.map((t) => ({ id: t.id, name: t.name, icon: t.icon, c: t.color, desc: t.description })),
+      labels: labels.map((l) => ({ id: l.id, name: l.name, c: l.color, order: l.position })),
+      statuses: statuses.map((s) => ({ id: s.id, name: s.name, c: s.color, cat: s.category, order: s.position })),
       projects: projects.map(toProject),
       projOrder: projects.map((p) => p.id),
       tasks,

@@ -206,3 +206,25 @@
   height: 100%;
   background: var(--accent);
 }
+/* Settings → Statuses / Labels rows: name + count stay together; controls wrap below on narrow screens */
+.wfrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--divider);
+}
+.wfrow .wf-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.wfrow .wf-ctl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}

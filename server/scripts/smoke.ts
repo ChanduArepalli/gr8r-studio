@@ -225,6 +225,45 @@ async function main() {
   ok(r.status === 200, "lead can make own project private");
   expectStatus(await admin.get(`/api/projects/${pid}`), 200, "admins still see private projects");
 
+  // ---------------------------------------------------------------- labels + statuses (workflow)
+  let wst = (await owner.get("/api/state")).data.data;
+  ok(wst.statuses.map((x: any) => `${x.id}:${x.cat}`).join() === "backlog:not_started,todo:not_started,progress:active,review:active,done:done" && wst.labels.length === 8, "workspace starts with the five statuses and eight labels", { s: wst.statuses, l: wst.labels.length });
+  r = await member.sync([{ op: "put", c: "labels", id: "hotfix" + uniq, v: { name: "Hotfix " + uniq, c: "red" } }]);
+  ok(r.data.applied === 1, "members can add a label (e.g. from the picker)", r.data);
+  r = await member.sync([{ op: "put", c: "labels", id: "hotfix" + uniq, v: { name: "Renamed by member", c: "red" } }]);
+  ok(r.data.rejected[0]?.code === "forbidden", "renaming a label needs an admin", r.data);
+  r = await admin.sync([{ op: "put", c: "labels", id: "hotfix" + uniq, v: { name: "Hot fix " + uniq, c: "orange" } }, { op: "put", c: "labels", id: "dupe" + uniq, v: { name: "design", c: "gray" } }]);
+  ok(r.data.applied === 1 && /already exists/.test(r.data.rejected[0]?.message), "admin renames/recolours; duplicate names refused", r.data);
+  const lt = (await member.get(`/api/tasks/${tid}`)).data;
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...lt, labels: ["hotfix" + uniq, "no-such-label"] } }]);
+  ok(JSON.stringify((await member.get(`/api/tasks/${tid}`)).data.labels) === JSON.stringify(["hotfix" + uniq]), "unknown labels are dropped from tasks");
+  r = await member.sync([{ op: "put", c: "statuses", id: "shipped", v: { name: "Shipped", c: "teal", cat: "done" } }]);
+  ok(r.data.rejected[0]?.code === "forbidden", "only admins manage statuses", r.data);
+  r = await admin.sync([{ op: "put", c: "statuses", id: "shipped", v: { name: "Shipped", c: "teal", cat: "done", order: 4.5 } }, { op: "put", c: "statuses", id: "blocked", v: { name: "Blocked", c: "red", cat: "active" } }]);
+  ok(r.data.applied === 2, "admin adds custom statuses", r.data);
+  const before = (await member.get(`/api/tasks/${tid}`)).data;
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...before, status: "todo" } }]);
+  r = await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...(await member.get(`/api/tasks/${tid}`)).data, status: "shipped" } }]);
+  let shipped = (await member.get(`/api/tasks/${tid}`)).data;
+  const emmaN = (await emma.get("/api/notifications")).data.notifications;
+  ok(r.data.applied === 1 && shipped.status === "shipped" && shipped.completedAt && emmaN.some((n: any) => n.task === tid && n.text === "completed"), "a custom Done-category status completes the task (completedAt, 'completed' notification)", { shipped, n: emmaN.slice(0, 3) });
+  ok((await member.get(`/api/projects?archived=false`)).data.projects.find((p: any) => p.id === pid).stats.done >= 1, "project stats count it as done");
+  r = await admin.sync([{ op: "put", c: "statuses", id: "shipped", v: { name: "Shipped", c: "teal", cat: "active", order: 4.5 } }]);
+  shipped = (await member.get(`/api/tasks/${tid}`)).data;
+  ok(r.data.applied === 1 && !shipped.completedAt, "changing a status's category updates its tasks", shipped);
+  r = await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...shipped, status: "nope" } }]);
+  ok(/Unknown status/.test(r.data.rejected[0]?.message), "unknown status refused", r.data);
+  r = await admin.sync([{ op: "del", c: "statuses", id: "shipped" }]);
+  ok(/still use/.test(r.data.rejected[0]?.message), "a status in use can't be deleted", r.data);
+  r = await admin.sync([{ op: "put", c: "tasks", id: tid, v: { ...shipped, status: "blocked" } }, { op: "del", c: "statuses", id: "shipped" }]);
+  ok(r.data.applied === 2 && (await member.get(`/api/tasks/${tid}`)).data.status === "blocked", "moving its tasks then deleting it in one batch works", r.data);
+  r = await admin.sync([{ op: "put", c: "statuses", id: "done", v: { name: "Done", c: "st-done", cat: "active" } }]);
+  ok(/at least one status in the Done category/.test(r.data.rejected[0]?.message), "the workspace keeps at least one Done status", r.data);
+  r = await admin.sync([{ op: "del", c: "labels", id: "hotfix" + uniq }]);
+  ok(r.data.applied === 1 && (await member.get(`/api/tasks/${tid}`)).data.labels.length === 0, "deleting a label removes it from tasks", r.data);
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...(await member.get(`/api/tasks/${tid}`)).data, status: "done" } }]);
+  await admin.sync([{ op: "del", c: "statuses", id: "blocked" }]);
+
   // ---------------------------------------------------------------- files
   const fd = new FormData();
   fd.append("file", new Blob(["hello gr8r"], { type: "text/plain" }), "notes.txt");

@@ -68,7 +68,7 @@ export function tgt(p) {
 }
 export function popList(items, opt = {}) {
   const q = (S.ui.pop.q || '').toLowerCase();
-  const list = items.filter(it => !q || it.name.toLowerCase().includes(q));
+  const list = items.filter(it => it.always || !q || it.name.toLowerCase().includes(q));
   return `${opt.search ? `<div class="pin"><input data-pop-q data-in="popQ" id="pop-q" placeholder="${opt.search}" value="${esc(S.ui.pop.q || '')}" aria-label="${opt.search}"></div>` : ''}
     ${list.map(it => `<button class="mi" data-a="${it.act || 'popPick'}" data-v="${esc(it.id)}" role="menuitemradio" aria-checked="${!!it.on}">${it.html || ''}<span class="trunc">${esc(it.name)}</span>${it.kbd ? `<span class="r"><kbd>${it.kbd}</kbd></span>` : ''}${it.on ? `<span class="ck">${ic('check', 14)}</span>` : ''}</button>`).join('') || `<div class="mi faint" style="cursor:default">No matches</div>`}`;
 }
@@ -134,14 +134,21 @@ export function popHtml(p) {
       break;
     case 'labels':
       inner = popList(
-        LABELS.map(l => ({
-          id: l.id,
-          name: l.name,
-          html: `<span class="pdot" style="--c:${l.c}"></span>`,
-          on: t?.labels.includes(l.id),
-          act: 'popToggleLabel',
-        })),
-        { search: 'Filter labels…' },
+        [
+          ...LABELS.map(l => ({
+            id: l.id,
+            name: l.name,
+            html: `<span class="pdot" style="--c:${l.c}"></span>`,
+            on: t?.labels.includes(l.id),
+            act: 'popToggleLabel',
+          })),
+          // type a name that doesn't exist yet → create it right here
+          ...(q =>
+            q && !/[<>"]/.test(q) && !LABELS.some(l => l.name.toLowerCase() === q.toLowerCase())
+              ? [{ id: q, name: `Create label “${q}”`, html: ic('plus', 14), act: 'popCreateLabel', always: true }]
+              : [])((S.ui.pop.q || '').trim()),
+        ],
+        { search: 'Filter or create labels…' },
       );
       break;
     case 'project':
