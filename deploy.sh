@@ -73,7 +73,11 @@ check_tunnel() {
   if dc logs cloudflared --tail 200 2>/dev/null | grep -q 'Registered tunnel connection'; then
     say "Cloudflare Tunnel connected → $(env_get APP_URL)"
   else
-    warn "Cloudflare Tunnel not connected yet. Check the token and: ./deploy.sh logs cloudflared"
+    warn "Cloudflare Tunnel not connected yet. Last cloudflared messages:"
+    dc logs cloudflared --tail 8 2>/dev/null | sed 's/^/    /' >&2 || true
+    warn "Token rejected → re-copy only the eyJ… value into CLOUDFLARE_TUNNEL_TOKEN in .env"
+    warn "QUIC/UDP errors → set CLOUDFLARED_PROTOCOL=http2 in .env, then: docker compose --profile tunnel up -d cloudflared"
+    warn "Not running at all → check the db/api rows in: ./deploy.sh status"
   fi
 }
 
