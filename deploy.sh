@@ -48,6 +48,15 @@ env_set() {
   cat "$tmp" > "$ENV_FILE" && rm -f "$tmp"
 }
 
+# A tunnel token is base64 of {"a":<account>,"t":<tunnel id>,"s":<secret>}
+valid_token() {
+  local t=$1
+  [[ $t =~ ^eyJ[A-Za-z0-9_=+/-]{40,}$ ]] || return 1
+  while (( ${#t} % 4 )); do t+='='; done
+  local j; j=$(printf '%s' "$t" | tr '_-' '/+' | base64 -d 2>/dev/null) || true
+  [[ $j =~ \"t\":\"[0-9a-fA-F-]{36}\" && $j =~ \"s\":\"[^\"]{8,}\"\}$ ]]   # complete, not cut off by a line wrap
+}
+
 tunnel_on() { [[ -n $(env_get CLOUDFLARE_TUNNEL_TOKEN) ]]; }
 dc() { if tunnel_on; then docker compose --profile tunnel "$@"; else docker compose "$@"; fi; }
 
@@ -103,7 +112,8 @@ make_env() {
   AV_HOSTNAME=${AV_HOSTNAME#https://}; AV_HOSTNAME=${AV_HOSTNAME%%/*}
   [[ $AV_HOSTNAME =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "That doesn't look like a hostname: $AV_HOSTNAME"
   ask AV_TUNNEL_TOKEN "Cloudflare Tunnel token (Zero Trust → Networks → Tunnels)"
-  [[ $AV_TUNNEL_TOKEN =~ ^[A-Za-z0-9_=+/.-]{40,}$ ]] || die "That doesn't look like a tunnel token (copy the long value after --token)"
+  AV_TUNNEL_TOKEN=${AV_TUNNEL_TOKEN##*--token }; AV_TUNNEL_TOKEN=${AV_TUNNEL_TOKEN//[[:space:]]/}
+  valid_token "$AV_TUNNEL_TOKEN" || die "That isn't a tunnel token. Zero Trust → Networks → Tunnels → Configure → Docker tab: copy only the eyJ… value after --token"
   ask AV_ADMIN_EMAIL "Your email (becomes platform super admin)"
   [[ $AV_ADMIN_EMAIL =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || die "Invalid email: $AV_ADMIN_EMAIL"
 
@@ -146,6 +156,9 @@ preflight() {
   done
   ((${#bad[@]} == 0)) || die "Set these in .env first: ${bad[*]}"
   dc config -q || die "docker compose config failed — check .env"
+  if tunnel_on && ! valid_token "$(env_get CLOUDFLARE_TUNNEL_TOKEN)"; then
+    die "CLOUDFLARE_TUNNEL_TOKEN in .env isn't a valid tunnel token. Copy only the eyJ… value after --token (Zero Trust → Tunnels → Configure → Docker)"
+  fi
 }
 
 cmd_install() {
