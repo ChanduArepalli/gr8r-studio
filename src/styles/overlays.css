@@ -748,65 +748,53 @@
   align-items: center;
 }
 
-#toasts {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-end;
-  pointer-events: none;
+/* ---------- toasts (Sonner, themed with the app's tokens; see ui/toaster.js) ---------- */
+.av-toaster[data-sonner-toaster] {
+  --normal-bg: var(--surface);
+  --normal-border: var(--border);
+  --normal-text: var(--text);
+  --border-radius: var(--r-lg);
+  --width: 380px;
+  font-family: var(--font);
 }
-.toast {
-  pointer-events: auto;
-  animation-timing-function: var(--spring) !important;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 8px 8px 8px 12px;
-  border-radius: var(--r);
-  background: var(--text);
-  color: var(--text-inv);
+.av-toaster [data-sonner-toast].av-toast {
   font-size: var(--fs-sm);
   box-shadow: var(--shadow-pop);
-  animation: toastIn 0.2s var(--ease) both;
-  max-width: 400px;
+  padding: 12px 14px;
+  gap: 10px;
 }
-.toast.out {
-  animation: toastOut 0.16s ease both;
+.av-toaster [data-sonner-toast] [data-title] {
+  font-weight: 500;
+  line-height: 1.4;
 }
-.toast .i.ok {
+.av-toaster [data-sonner-toast] [data-description] {
+  color: var(--text-2);
+}
+.av-toaster .tico {
+  display: inline-flex;
+}
+.av-toaster .tico .ok {
   color: var(--green);
 }
-.toast .i.bad {
+.av-toaster .tico .bad {
   color: var(--red);
 }
-.toast .ta {
+.av-toaster .tico .warn {
+  color: var(--amber);
+}
+.av-toaster [data-sonner-toast] [data-button] {
+  background: var(--text);
   color: var(--text-inv);
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 5px;
-  opacity: 0.9;
+  border-radius: var(--r-sm);
+  height: 26px;
+  padding: 0 10px;
 }
-.toast .ta:hover {
-  background: color-mix(in srgb, var(--text-inv) 14%, transparent);
+.av-toaster [data-sonner-toast] [data-close-button] {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-2);
 }
-@keyframes toastIn {
-  from {
-    opacity: 0;
-    transform: translateY(14px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes toastOut {
-  to {
-    opacity: 0;
-    transform: translateY(4px);
-  }
+.av-toaster [data-sonner-toast] [data-close-button]:hover {
+  background: var(--surface-2);
 }

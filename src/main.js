@@ -63,7 +63,7 @@ import { handleEmailLinks, openSecurity, requireMfaSetup } from './actions/serve
 import { API_ENABLED } from './core/api.js';
 import { boot } from './core/boot.js';
 import { configureSync } from './core/sync.js';
-import { toast } from './ui/toast.js';
+import { toast, preloadToasts } from './ui/toast.js';
 
 (async function init() {
   document.documentElement.lang = 'en';
@@ -98,6 +98,7 @@ import { toast } from './ui/toast.js';
     if (r === 'local') setTimeout(() => toast("Can't reach the server — showing local demo data", { kind: 'err' }), 300);
   }
   render();
+  preloadToasts();
 })();
 
 // Dev-only handle for debugging and screenshot tooling; stripped from production builds.

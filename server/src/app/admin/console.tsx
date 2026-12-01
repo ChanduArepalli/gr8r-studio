@@ -1,6 +1,7 @@
 "use client";
 /* Enterprise admin console (same-origin, uses the session cookie). Branding comes from /api/branding. */
 import { useCallback, useEffect, useState } from "react";
+import { Toaster, toast } from "sonner";
 import { Branding, EmailSettings, GeneralSettings, Integrations, PlatformAudit, PlatformOverview, PlatformUsers, StorageSettings } from "./platform";
 
 type Ws = { id: string; name: string; role: string };
@@ -29,7 +30,6 @@ export default function Console() {
   const [authErr, setAuthErr] = useState(false);
   const [ws, setWs] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("security");
-  const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
   const [brand, setBrand] = useState<Brand | null>(null);
   const loadBrand = () =>
     fetch("/api/branding", { cache: "no-store" }).then((r) => r.json()).then((b: Brand) => {
@@ -41,10 +41,7 @@ export default function Console() {
       link.href = b.faviconUrl;
     }).catch(() => {});
   useEffect(() => { loadBrand(); }, []);
-  const say = (t: string, err = false) => {
-    setMsg({ t, err });
-    setTimeout(() => setMsg(null), 4000);
-  };
+  const say = (t: string, err = false) => void (err ? toast.error(t, { duration: 7000 }) : toast.success(t));
 
   useEffect(() => {
     fetch("/api/auth/me", { credentials: "include" })
@@ -135,7 +132,7 @@ export default function Console() {
         )}
         {brand && <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 32 }}>{brand.copyright}</p>}
       </main>
-      {msg && <div className={"msg" + (msg.err ? " err" : "")}>{msg.t}</div>}
+      <Toaster position="bottom-right" theme="system" closeButton richColors visibleToasts={4} className="adm-toaster" />
     </div>
   );
 }

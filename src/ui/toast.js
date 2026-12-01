@@ -1,29 +1,62 @@
 /* ---------- toasts ---------- */
-import { $, esc } from '../core/utils.js';
-import { ic } from '../core/icons.js';
+import { $ } from '../core/utils.js';
 import { S, save } from '../core/store.js';
 import { render } from '../shell/render.js';
 
-export function toast(msg, opt = {}) {
+/**
+ * toast(message, { kind, description, action, onAction, ms, id }) → id
+ *   kind: 'ok' (default) | 'err' | 'info' | 'warn' | 'loading' | 'plain'
+ *   action + onAction: a button such as "Undo" or "Try again"
+ *   id: pass the id of an earlier toast to update it in place (e.g. loading → ok)
+ * Rendered by Sonner (ui/toaster.js), loaded on the first toast or right after start-up.
+ */
+let sonner = null;
+let loading = null;
+const queue = [];
+let seq = 0;
+
+function load() {
+  if (sonner || loading) return loading;
   const host = $('#toasts');
-  if (!host) return;
-  const el = document.createElement('div');
-  el.className = 'toast';
-  el.setAttribute('role', 'status');
-  const icon = opt.kind === 'err' ? ic('circle-alert', 15, 'bad') : opt.kind === 'info' ? ic('info', 15) : ic('circle-check', 15, 'ok');
-  el.innerHTML = `${icon}<span class="grow">${esc(msg)}</span>${opt.action ? `<button class="ta">${esc(opt.action)}</button>` : ''}<button class="ibtn ibtn-xs" aria-label="Dismiss" style="color:inherit;opacity:.6">${ic('x', 13)}</button>`;
-  const kill = () => {
-    el.classList.add('out');
-    setTimeout(() => el.remove(), 160);
+  if (!host) return null;
+  loading = import('./toaster.js')
+    .then(m => {
+      sonner = m.mount(host);
+      queue.splice(0).forEach(([msg, opt]) => show(msg, opt));
+    })
+    .catch(e => {
+      loading = null;
+      console.error('toasts unavailable', e);
+    });
+  return loading;
+}
+
+function show(msg, opt) {
+  const data = {
+    id: opt.id,
+    description: opt.description,
+    duration: opt.kind === 'loading' ? Infinity : opt.ms || (opt.action ? 6000 : 4200),
+    ...(opt.action ? { action: { label: opt.action, onClick: () => opt.onAction?.() } } : {}),
   };
-  if (opt.action)
-    el.querySelector('.ta').onclick = () => {
-      opt.onAction?.();
-      kill();
-    };
-  el.querySelector('.ibtn').onclick = kill;
-  host.appendChild(el);
-  setTimeout(kill, opt.ms || 4200);
+  const fn = { err: sonner.error, info: sonner.info, warn: sonner.warning, loading: sonner.loading, plain: sonner }[opt.kind] ?? sonner.success;
+  fn(String(msg), data);
+}
+
+export function toast(msg, opt = {}) {
+  const o = { ...opt, id: opt.id ?? `t${++seq}` };
+  if (sonner) show(msg, o);
+  else {
+    queue.push([msg, o]);
+    load();
+  }
+  return o.id;
+}
+toast.dismiss = id => sonner?.dismiss(id);
+/** Warm the toaster once the app is idle, so the first toast appears instantly. */
+export function preloadToasts() {
+  const go = () => load();
+  if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 3000 });
+  else setTimeout(go, 1500);
 }
 /* guarded mutation: simulates offline failures for the "Failed to save" state */
 export function mutate(fn, label) {

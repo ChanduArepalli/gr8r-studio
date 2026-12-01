@@ -245,12 +245,6 @@
   .tl {
     grid-template-columns: minmax(0, 1fr);
   }
-  #toasts {
-    left: 16px;
-    right: 16px;
-    bottom: 76px;
-    align-items: stretch;
-  }
   .kv {
     grid-template-columns: 96px minmax(0, 1fr);
   }
@@ -313,7 +307,6 @@
   .modal,
   .drawer,
   .pop,
-  .toast,
   .bulkbar,
   .tab.on::after {
     animation-name: fadeOnly !important;
@@ -336,11 +329,13 @@
 :root[data-motion='reduce'] .modal,
 :root[data-motion='reduce'] .drawer,
 :root[data-motion='reduce'] .pop,
-:root[data-motion='reduce'] .toast,
 :root[data-motion='reduce'] .bulkbar,
 :root[data-motion='reduce'] .tab.on::after {
   animation-name: fadeOnly !important;
   animation-duration: 0.12s !important;
+}
+:root[data-motion='reduce'] [data-sonner-toast] {
+  transition: opacity 0.12s !important;
 }
 :root[data-motion='reduce'] .btn:active:not(:disabled) {
   transform: none;

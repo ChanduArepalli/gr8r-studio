@@ -2,6 +2,23 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Toasts move to Sonner (app and admin console)
+
+Requested: update toast notifications with the best package.
+
+- **Package:** [Sonner](https://sonner.emilkowal.ski) 2, the most widely used toast component. It's React-only, so the plain-JavaScript app hosts it as a small React island.
+- **Main app (`src/ui/toast.js`, new `src/ui/toaster.js`):**
+  - The existing `toast(message, { kind, action, onAction, ms })` API is unchanged, so all 110 call sites work as before.
+  - New options: `description`, the kinds `warn`, `loading` and `plain`, and `id` to update a toast in place (e.g. "Uploading…" → "Uploaded"). `toast()` returns the id; `toast.dismiss(id)` closes one.
+  - Toasts stack, expand on hover, can be swiped away and pause while hovered. Action toasts ("Undo", "Try again") stay for 6 s.
+  - They follow the app's light/dark setting, use the app's colours and Lucide icons, and sit above the bottom navigation on phones.
+  - React + Sonner (~80 KB gzipped) is a separate chunk loaded once the app is idle after start-up. Toasts raised before then are queued, so the first screen is no slower.
+  - The app's "reduce motion" preference turns off the slide animation. The old toast CSS is removed, as is the duplicate `aria-live` region (Sonner provides its own).
+  - Dependencies: `react`, `react-dom` and `sonner`, locked in `bun.lock` with Bun 1.3, as in the Dockerfile.
+- **Admin console:** the status bar is replaced by Sonner toasts (success in green; errors in red, kept for 7 s), with a close button and the system light/dark theme.
+- **Content-Security-Policy:** no change needed. Sonner's injected styles are allowed by the existing `style-src 'unsafe-inline'` in both policies.
+- **Verified in a browser:** stacking, an Undo action, loading → success update, a toast queued before Sonner loaded, dark mode, mobile placement, and admin success and error toasts in light and dark. Lint, format and production builds pass.
+
 ## 2026-12-01 — Admin-managed email (multiple providers, routing, templates) and integration connections
 
 Requested: everything is managed by the admin as dynamic integrations; multiple SMTP services, chosen per module; email templates editable by the admin.

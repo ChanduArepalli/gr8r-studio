@@ -44,6 +44,8 @@ Each entry: the decision, why, and what it costs. Add new entries at the bottom.
 
 19. **PATCH schemas never carry defaults** (`patchOf()`), because zod v4's `.partial()` keeps them and silently overwrote unsent fields.
 
+20. **Sonner for toasts, loaded as a deferred React island in the plain-JS app.** Using one toast component across the app and the console gives consistent behaviour (stacking, swipe, actions, in-place updates, accessibility). The ~80 KB chunk loads only after the app is idle, and the original `toast()` signature is preserved, so no feature code changed.
+
 ## Known limitations
 
 - **Email** needs at least one provider added by a super admin (Platform → Email → Providers); until then, emails are only logged. Notification emails are not retried once a send has failed (the failure is visible in the delivery log).

@@ -50,4 +50,13 @@ function lucideSubset() {
 export default defineConfig({
   plugins: [lucideSubset()],
   server: { proxy: { '/api': { target: 'http://localhost:3000', changeOrigin: false } } /* gr8r:api */, port: 5173 },
+  build: {
+    rollupOptions: {
+      // Sonner ships a React Server Components "use client" directive that is meaningless in this bundle.
+      onwarn(w, warn) {
+        if (w.code === 'MODULE_LEVEL_DIRECTIVE' && w.message.includes('use client')) return;
+        warn(w);
+      },
+    },
+  },
 });

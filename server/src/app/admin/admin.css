@@ -32,8 +32,7 @@ code,.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
 .pill.ok{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
 .pill.err{background:color-mix(in srgb,var(--err) 15%,transparent);color:var(--err)}
 .note{padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--warn) 12%,transparent);font-size:13px;margin:10px 0}
-.msg{position:fixed;right:20px;bottom:20px;padding:10px 14px;border-radius:8px;background:var(--ink);color:var(--bg);box-shadow:0 6px 24px #0003;max-width:420px}
-.msg.err{background:var(--err);color:#fff}
+.adm-toaster[data-sonner-toaster]{--normal-bg:var(--panel);--normal-border:var(--line);--normal-text:var(--ink);--border-radius:var(--r);font-family:inherit}
 .toggle{display:flex;gap:10px;align-items:center;padding:6px 0}.toggle input{width:auto}
 .copy{display:flex;gap:6px}.copy input{font-family:ui-monospace,Menlo,monospace;font-size:12px}
 .codes{display:grid;grid-template-columns:repeat(2,max-content);gap:6px 24px;font-family:ui-monospace,Menlo,monospace;margin:10px 0}
