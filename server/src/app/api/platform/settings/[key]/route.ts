@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { tx } from "@/lib/db";
 import { body, json, route, type RouteCtx } from "@/lib/http";
-import { publicView, requireSuperAdmin, saveSettings, settingsChanged, SCHEMAS, SECRET_KEYS, type Key } from "@/lib/platform";
+import { isConnectionSecret, publicView, requireSuperAdmin, saveSettings, settingsChanged, SCHEMAS, SECRET_KEYS, type Key } from "@/lib/platform";
 import { audit } from "@/lib/audit";
 import { badRequest, notFound } from "@/lib/errors";
 
@@ -26,7 +26,7 @@ export const PATCH = route(async (req: NextRequest, { params }: P) => {
   if (!isKey(key)) throw notFound("Settings group");
   const v = await body(req, z.object({ values: z.record(z.string(), z.unknown()).default({}), secrets: z.record(z.string(), z.string().max(4000).nullable()).default({}) }));
   for (const s of Object.keys(v.secrets)) {
-    const ok = SECRET_KEYS[key].includes(s) || (key === "integrations" && /^webhook:[a-z0-9-]{1,40}$/.test(s));
+    const ok = SECRET_KEYS[key].includes(s) || (key === "integrations" && isConnectionSecret(s));
     if (!ok) throw badRequest(`Unknown secret "${s}" for ${key}`);
   }
   if ("version" in v.values) delete v.values.version;

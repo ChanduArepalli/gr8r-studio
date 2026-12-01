@@ -61,7 +61,8 @@ export function PlatformOverview({ say }: { say: Say }) {
       <div className="card" style={{ marginTop: 16 }}>
         <h2>Configuration</h2>
         <table><tbody>
-          <tr><td>Email delivery</td><td><span className="pill">{d.email.provider}</span></td></tr>
+          <tr><td>Email delivery</td><td>{d.email.primary ? <><span className="pill">{d.email.primary}</span> <span style={{ color: "var(--muted)" }}>{d.email.providers} provider{d.email.providers === 1 ? "" : "s"} · last 24 h: {d.email.last24h.sent} sent, {d.email.last24h.failed} failed, {d.email.last24h.failover} via fallback</span></> : <span className="pill">log only — no provider</span>}</td></tr>
+          <tr><td>Integrations</td><td><span className="pill">{d.integrations.enabled} of {d.integrations.connections} connections on</span></td></tr>
           <tr><td>File storage</td><td><span className="pill">{d.storage.driver}</span> <span style={{ color: "var(--muted)" }}>from {d.storage.source}</span></td></tr>
           <tr><td>Sign-up</td><td><span className="pill">{d.signupMode}</span></td></tr>
         </tbody></table>
@@ -149,76 +150,330 @@ export function Branding({ say, onChange }: { say: Say; onChange: () => void }) 
 }
 
 /* ------------------------------------------------------------------ email */
+const Tabs = ({ tabs, cur, set }: { tabs: [string, string][]; cur: string; set: (t: string) => void }) => (
+  <div className="row" style={{ gap: 4, borderBottom: "1px solid var(--line)", marginBottom: 16 }}>
+    {tabs.map(([k, l]) => (
+      <button key={k} className="btn" onClick={() => set(k)}
+        style={{ border: 0, borderRadius: 0, background: "transparent", borderBottom: `2px solid ${cur === k ? "var(--accent, #4F46E5)" : "transparent"}`, fontWeight: cur === k ? 600 : 400 }}>{l}</button>
+    ))}
+  </div>
+);
+const when = (d?: string | null) => (d ? new Date(d).toLocaleString() : "—");
+
 export function EmailSettings({ say, me }: { say: Say; me: string }) {
-  const { v, setV, save } = useSettings("email", say);
-  const [pw, setPw] = useState("");
-  const [tok, setTok] = useState("");
-  const [to, setTo] = useState(me);
-  const [busy, setBusy] = useState(false);
-  if (!v) return null;
-  const set = (k: string, val: unknown) => setV({ ...v, [k]: val });
-  const doSave = async () => {
-    const { version: _v, hasSmtpPassword: _a, hasWebhookToken: _b, ...vals } = v;
-    if (await save(vals, { ...(pw ? { smtpPassword: pw } : {}), ...(tok ? { webhookToken: tok } : {}) })) { setPw(""); setTok(""); }
-  };
-  const test = async () => {
-    setBusy(true);
-    try {
-      const r = await call<Any>("/api/platform/email/test", { method: "POST", json: { to } });
-      say(r.delivered ? `Test email sent to ${to} via ${r.provider}` : r.provider === "log" ? "Delivery is set to log only — the email was written to the server log" : `Failed: ${r.error}`, !r.delivered && r.provider !== "log");
-    } catch (e) { say(msg(e), true); }
-    setBusy(false);
-  };
+  const [tab, setTab] = useState("providers");
   return (
     <>
       <h1>Email</h1>
-      <p className="sub">How invitations, password resets and verification emails are delivered. Every message uses your branding.</p>
+      <p className="sub">Add as many SMTP servers or email webhooks as you need, choose which one each part of the product sends through (with a fallback), and edit every email the platform sends.</p>
+      <Tabs cur={tab} set={setTab} tabs={[["providers", "Providers"], ["routing", "Routing"], ["templates", "Templates"], ["log", "Delivery log"]]} />
+      {tab === "providers" && <EmailProviders say={say} me={me} />}
+      {tab === "routing" && <EmailRouting say={say} />}
+      {tab === "templates" && <EmailTemplates say={say} me={me} />}
+      {tab === "log" && <EmailLog say={say} />}
+    </>
+  );
+}
+
+const BLANK_PROVIDER = { id: "", name: "", type: "smtp", enabled: true, isDefault: false, config: { host: "", port: 587, security: "starttls", user: "", fromName: "", fromEmail: "", replyTo: "", webhookUrl: "" }, hasPassword: false, hasToken: false };
+
+function EmailProviders({ say, me }: { say: Say; me: string }) {
+  const [list, setList] = useState<Any[] | null>(null);
+  const [edit, setEdit] = useState<Any | null>(null);
+  const [pw, setPw] = useState("");
+  const [tok, setTok] = useState("");
+  const [to, setTo] = useState(me);
+  const [busy, setBusy] = useState("");
+  const load = () => call<Any[]>("/api/platform/email/providers").then(setList).catch((e) => say(msg(e), true));
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  if (!list) return null;
+  const setC = (k: string, val: unknown) => setEdit({ ...edit, config: { ...edit!.config, [k]: val } });
+  const saveEdit = async () => {
+    const payload = { name: edit!.name, type: edit!.type, enabled: edit!.enabled, isDefault: edit!.isDefault, config: edit!.config,
+      secrets: { ...(pw ? { password: pw } : {}), ...(tok ? { token: tok } : {}) } };
+    try {
+      await call(edit!.id ? `/api/platform/email/providers/${edit!.id}` : "/api/platform/email/providers", { method: edit!.id ? "PATCH" : "POST", json: payload });
+      say("Provider saved"); setEdit(null); setPw(""); setTok(""); load();
+    } catch (e) { say(msg(e), true); }
+  };
+  const patch = async (p: Any, json: Any) => { try { await call(`/api/platform/email/providers/${p.id}`, { method: "PATCH", json }); load(); } catch (e) { say(msg(e), true); } };
+  const remove = async (p: Any) => {
+    if (!confirm(`Delete the provider “${p.name}”? Modules routed to it will use the default provider.`)) return;
+    try { await call(`/api/platform/email/providers/${p.id}`, { method: "DELETE" }); say("Provider deleted"); load(); } catch (e) { say(msg(e), true); }
+  };
+  const test = async (p: Any) => {
+    setBusy(p.id);
+    try {
+      const r = await call<Any>(`/api/platform/email/providers/${p.id}/test`, { method: "POST", json: { to } });
+      say(r.delivered ? `Test email sent to ${to} via ${p.name}` : `${p.name} failed: ${r.error}`, !r.delivered);
+    } catch (e) { say(msg(e), true); }
+    setBusy(""); load();
+  };
+
+  if (edit) {
+    const c = edit.config;
+    return (
       <div className="card">
+        <h2>{edit.id ? `Edit ${edit.name}` : "Add email provider"}</h2>
         <div className="grid2">
-          <Field label="Delivery method">
-            <select value={v.provider} onChange={(e) => set("provider", e.target.value)}>
-              <option value="smtp">SMTP server</option><option value="webhook">Webhook (JSON POST)</option><option value="log">Don't send — write to server log</option>
+          <Field label="Name" hint="For your reference, e.g. “Amazon SES – transactional”."><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+          <Field label="Type">
+            <select value={edit.type} onChange={(e) => setEdit({ ...edit, type: e.target.value })}>
+              <option value="smtp">SMTP server</option><option value="webhook">Webhook (JSON POST)</option>
             </select>
           </Field>
+          <Field label="From name" hint="Blank = product name."><input value={c.fromName} onChange={(e) => setC("fromName", e.target.value)} /></Field>
+          <Field label="From email address"><input type="email" value={c.fromEmail} onChange={(e) => setC("fromEmail", e.target.value)} placeholder="no-reply@yourcompany.com" /></Field>
+          <Field label="Reply-to (optional)"><input type="email" value={c.replyTo} onChange={(e) => setC("replyTo", e.target.value)} /></Field>
           <div />
-          <Field label="From name" hint="Defaults to the product name."><input value={v.fromName} onChange={(e) => set("fromName", e.target.value)} /></Field>
-          <Field label="From email address"><input type="email" value={v.fromEmail} onChange={(e) => set("fromEmail", e.target.value)} placeholder="no-reply@yourcompany.com" /></Field>
-          <Field label="Reply-to (optional)"><input type="email" value={v.replyTo} onChange={(e) => set("replyTo", e.target.value)} /></Field>
-        </div>
-      </div>
-      {v.provider === "smtp" && (
-        <div className="card">
-          <h2>SMTP server</h2>
-          <p className="sub">Works with Amazon SES, SendGrid, Postmark, Mailgun, Microsoft 365, Google Workspace or your own server.</p>
-          <div className="grid2">
-            <Field label="Host"><input value={v.smtpHost} onChange={(e) => set("smtpHost", e.target.value)} placeholder="smtp.example.com" /></Field>
-            <Field label="Port"><input type="number" value={v.smtpPort} onChange={(e) => set("smtpPort", Number(e.target.value))} /></Field>
+          {edit.type === "smtp" ? (<>
+            <Field label="Host" hint="Amazon SES, SendGrid, Postmark, Mailgun, Microsoft 365, Google Workspace or your own server."><input value={c.host} onChange={(e) => setC("host", e.target.value)} placeholder="smtp.example.com" /></Field>
+            <Field label="Port"><input type="number" value={c.port} onChange={(e) => setC("port", Number(e.target.value))} /></Field>
             <Field label="Security">
-              <select value={v.smtpSecurity} onChange={(e) => set("smtpSecurity", e.target.value)}>
+              <select value={c.security} onChange={(e) => setC("security", e.target.value)}>
                 <option value="starttls">STARTTLS (port 587)</option><option value="tls">TLS (port 465)</option><option value="none">None (internal relays only)</option>
               </select>
             </Field>
-            <Field label="Username"><input value={v.smtpUser} onChange={(e) => set("smtpUser", e.target.value)} autoComplete="off" /></Field>
-            <Secret label="Password / API key" has={v.hasSmtpPassword} value={pw} onChange={setPw} />
-          </div>
+            <Field label="Username"><input value={c.user} onChange={(e) => setC("user", e.target.value)} autoComplete="off" /></Field>
+            <Secret label="Password / API key" has={edit.hasPassword} value={pw} onChange={setPw} />
+          </>) : (<>
+            <Field label="Webhook URL" hint="Receives { to, from, subject, text, html } as JSON."><input value={c.webhookUrl} onChange={(e) => setC("webhookUrl", e.target.value)} placeholder="https://" /></Field>
+            <Secret label="Bearer token (optional)" has={edit.hasToken} value={tok} onChange={setTok} />
+          </>)}
         </div>
-      )}
-      {v.provider === "webhook" && (
-        <div className="card">
-          <h2>Webhook</h2>
-          <div className="grid2">
-            <Field label="URL" hint="Receives { to, from, subject, text, html, link } as JSON."><input value={v.webhookUrl} onChange={(e) => set("webhookUrl", e.target.value)} /></Field>
-            <Secret label="Bearer token (optional)" has={v.hasWebhookToken} value={tok} onChange={setTok} />
-          </div>
+        <div className="row" style={{ marginTop: 12 }}>
+          <label className="toggle" style={{ margin: 0 }}><input type="checkbox" checked={edit.enabled} onChange={(e) => setEdit({ ...edit, enabled: e.target.checked })} /> Enabled</label>
+          <label className="toggle" style={{ margin: 0 }}><input type="checkbox" checked={edit.isDefault} disabled={edit.id && edit.isDefault && list.find((p) => p.id === edit.id)?.isDefault}
+            onChange={(e) => setEdit({ ...edit, isDefault: e.target.checked })} /> Default provider</label>
+          <span style={{ flex: 1 }} />
+          <button className="btn" onClick={() => { setEdit(null); setPw(""); setTok(""); }}>Cancel</button>
+          <button className="btn pri" onClick={saveEdit}>Save provider</button>
         </div>
-      )}
+      </div>
+    );
+  }
+  return (
+    <>
       <div className="card">
-        <div className="row"><button className="btn pri" onClick={doSave}>Save email settings</button>
-          <span style={{ flex: 1 }} /><input type="email" value={to} onChange={(e) => setTo(e.target.value)} style={{ maxWidth: 260 }} />
-          <button className="btn" disabled={busy} onClick={test}>{busy ? "Sending…" : "Send test email"}</button></div>
-        <p style={{ color: "var(--muted)", fontSize: 12, marginBottom: 0 }}>Save first; the test uses the saved settings.</p>
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+          <h2 style={{ margin: 0 }}>Providers</h2>
+          <button className="btn pri" onClick={() => setEdit(structuredClone(BLANK_PROVIDER))}>Add provider</button>
+        </div>
+        {list.length === 0 ? (
+          <p className="sub" style={{ marginBottom: 0 }}>No providers yet — emails are only written to the server log{" "}(or sent to <code>MAIL_WEBHOOK_URL</code> if set). Add an SMTP server to start sending.</p>
+        ) : (
+          <table><thead><tr><th>Name</th><th>Type</th><th>From</th><th>Last test</th><th /></tr></thead><tbody>
+            {list.map((p) => (
+              <tr key={p.id} style={{ opacity: p.enabled ? 1 : 0.55 }}>
+                <td><strong>{p.name}</strong> {p.isDefault && <span className="pill">default</span>} {!p.enabled && <span className="pill">disabled</span>}</td>
+                <td>{p.type === "smtp" ? `SMTP · ${p.config.host}:${p.config.port}` : "Webhook"}</td>
+                <td>{p.config.fromEmail || "—"}</td>
+                <td>{p.lastTestAt ? (p.lastTestOk ? <span className="pill ok">ok · {when(p.lastTestAt)}</span> : <span className="pill err" title={p.lastError ?? ""}>failed · {when(p.lastTestAt)}</span>) : "—"}</td>
+                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                  <button className="btn" disabled={busy === p.id} onClick={() => test(p)}>{busy === p.id ? "Sending…" : "Send test"}</button>{" "}
+                  {!p.isDefault && <><button className="btn" onClick={() => patch(p, { isDefault: true })}>Make default</button>{" "}</>}
+                  <button className="btn" onClick={() => setEdit(structuredClone(p))}>Edit</button>{" "}
+                  <button className="btn dan" onClick={() => remove(p)}>Delete</button>
+                </td>
+              </tr>
+            ))}
+          </tbody></table>
+        )}
+      </div>
+      {list.length > 0 && (
+        <div className="card row">
+          <span style={{ color: "var(--muted)" }}>Send tests to</span>
+          <input type="email" value={to} onChange={(e) => setTo(e.target.value)} style={{ maxWidth: 280 }} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function EmailRouting({ say }: { say: Say }) {
+  const [routes, setRoutes] = useState<Any[] | null>(null);
+  const [providers, setProviders] = useState<Any[]>([]);
+  useEffect(() => {
+    Promise.all([call<Any[]>("/api/platform/email/routes"), call<Any[]>("/api/platform/email/providers")])
+      .then(([r, p]) => { setRoutes(r); setProviders(p); }).catch((e) => say(msg(e), true));
+  }, []); // eslint-disable-line
+  if (!routes) return null;
+  const def = providers.find((p) => p.isDefault);
+  const set = (i: number, k: string, v: string) => setRoutes(routes.map((r, j) => (j === i ? { ...r, [k]: v || null } : r)));
+  const save = async () => {
+    try {
+      setRoutes(await call<Any[]>("/api/platform/email/routes", { method: "PUT", json: routes.map(({ module, providerId, fallbackId }) => ({ module, providerId, fallbackId })) }));
+      say("Routing saved");
+    } catch (e) { say(msg(e), true); }
+  };
+  const opts = providers.map((p) => <option key={p.id} value={p.id}>{p.name}{p.enabled ? "" : " (disabled)"}</option>);
+  return (
+    <div className="card">
+      <h2>Routing by module</h2>
+      <p className="sub">Each module sends through its provider; if that fails, the fallback is tried. Failovers are marked in the delivery log.</p>
+      {providers.length === 0 && <div className="note">Add a provider first (Providers tab).</div>}
+      <table><thead><tr><th>Module</th><th>Provider</th><th>Fallback</th></tr></thead><tbody>
+        {routes.map((r, i) => (
+          <tr key={r.module}>
+            <td><strong>{r.label}</strong><div style={{ color: "var(--muted)", fontSize: 12 }}>{r.description}</div></td>
+            <td><select value={r.providerId ?? ""} onChange={(e) => set(i, "providerId", e.target.value)}><option value="">Default{def ? ` (${def.name})` : ""}</option>{opts}</select></td>
+            <td><select value={r.fallbackId ?? ""} onChange={(e) => set(i, "fallbackId", e.target.value)}><option value="">No fallback</option>{opts}</select></td>
+          </tr>
+        ))}
+      </tbody></table>
+      <p><button className="btn pri" onClick={save} disabled={!providers.length}>Save routing</button></p>
+    </div>
+  );
+}
+
+function EmailTemplates({ say, me }: { say: Say; me: string }) {
+  const [data, setData] = useState<Any | null>(null);
+  const [key, setKey] = useState<string | null>(null);
+  const load = () => call("/api/platform/email/templates").then(setData).catch((e) => say(msg(e), true));
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  if (!data) return null;
+  if (key) return <TemplateEditor k={key} say={say} me={me} close={() => { setKey(null); load(); }} />;
+  const groups = [...Object.entries(data.modules as Any), ["layout", { label: "Layout", description: "Shared frame around every email" }]] as [string, Any][];
+  return (
+    <>
+      {groups.map(([m, info]) => {
+        const items = data.templates.filter((t: Any) => (m === "layout" ? t.key === "layout.base" : t.module === m && t.key !== "layout.base"));
+        if (!items.length) return null;
+        return (
+          <div className="card" key={m}>
+            <h2 style={{ marginBottom: 2 }}>{info.label}</h2>
+            <p className="sub">{info.description}</p>
+            <table><tbody>{items.map((t: Any) => (
+              <tr key={t.key}>
+                <td><strong>{t.name}</strong><div style={{ color: "var(--muted)", fontSize: 12 }}>{t.description}</div></td>
+                <td style={{ whiteSpace: "nowrap" }}>{t.customized ? <span className="pill">customized · v{t.version}</span> : <span className="pill">default</span>}{" "}{!t.enabled && <span className="pill err">off</span>}</td>
+                <td style={{ textAlign: "right" }}><button className="btn" onClick={() => setKey(t.key)}>Edit</button></td>
+              </tr>
+            ))}</tbody></table>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function TemplateEditor({ k, say, me, close }: { k: string; say: Say; me: string; close: () => void }) {
+  const [t, setT] = useState<Any | null>(null);
+  const [view, setView] = useState<"html" | "text">("html");
+  const [preview, setPreview] = useState<Any | null>(null);
+  const [to, setTo] = useState(me);
+  useEffect(() => { call(`/api/platform/email/templates/${k}`).then(setT).catch((e) => say(msg(e), true)); }, [k]); // eslint-disable-line
+  useEffect(() => {
+    if (!t) return;
+    const h = setTimeout(() => call(`/api/platform/email/templates/${k}/preview`, { method: "POST", json: { subject: t.subject, html: t.html, text: t.text } }).then(setPreview).catch(() => {}), 350);
+    return () => clearTimeout(h);
+  }, [t?.subject, t?.html, t?.text]); // eslint-disable-line
+  if (!t) return null;
+  const isLayout = k === "layout.base";
+  const save = async () => {
+    try {
+      const r = await call<Any>(`/api/platform/email/templates/${k}`, { method: "PUT", json: { subject: t.subject, html: t.html, text: t.text, enabled: t.enabled } });
+      say(r.unknownVariables?.length ? `Saved — note: unknown variables ${r.unknownVariables.join(", ")} will be blank` : "Template saved", !!r.unknownVariables?.length);
+      setT({ ...t, customized: true });
+    } catch (e) { say(msg(e), true); }
+  };
+  const reset = async () => {
+    if (!confirm("Discard your changes and restore the built-in template?")) return;
+    await call(`/api/platform/email/templates/${k}`, { method: "DELETE" });
+    setT({ ...t, ...t.defaults, enabled: true, customized: false });
+    say("Template restored to default");
+  };
+  const test = async () => {
+    try {
+      const r = await call<Any>(`/api/platform/email/templates/${k}/test`, { method: "POST", json: { to } });
+      say(r.delivered ? `Sent to ${to} via ${r.provider}${r.failover ? " (fallback)" : ""}` : r.status === "logged" ? "No provider configured — written to the server log" : r.status === "skipped" ? "This template is turned off" : `Failed: ${r.error}`, r.status === "failed");
+    } catch (e) { say(msg(e), true); }
+  };
+  const vars = [...t.variables, ...t.brandVariables];
+  return (
+    <>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <button className="btn" onClick={close}>← All templates</button>
+        <h2 style={{ margin: 0 }}>{t.name}</h2>
+        {t.customized ? <span className="pill">customized</span> : <span className="pill">default</span>}
+      </div>
+      <div className="grid2" style={{ alignItems: "start" }}>
+        <div className="card" style={{ marginBottom: 0 }}>
+          <p className="sub">{t.description}</p>
+          {!isLayout && <Field label="Subject"><input value={t.subject} onChange={(e) => setT({ ...t, subject: e.target.value })} /></Field>}
+          <div className="row" style={{ margin: "12px 0 4px" }}>
+            <button className={`btn ${view === "html" ? "pri" : ""}`} onClick={() => setView("html")}>HTML</button>
+            <button className={`btn ${view === "text" ? "pri" : ""}`} onClick={() => setView("text")}>Plain text</button>
+          </div>
+          <textarea value={view === "html" ? t.html : t.text} onChange={(e) => setT({ ...t, [view]: e.target.value })} spellCheck={false}
+            style={{ width: "100%", minHeight: 320, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12.5 }} />
+          <details style={{ marginTop: 8 }}>
+            <summary style={{ cursor: "pointer" }}>Variables</summary>
+            <table><tbody>{vars.map((v: Any) => <tr key={v.name}><td><code>{`{{${v.name}}}`}</code></td><td style={{ color: "var(--muted)" }}>{v.description}</td></tr>)}</tbody></table>
+            <p style={{ fontSize: 12, color: "var(--muted)" }}>Use <code>{"{{#if name}}…{{else}}…{{/if}}"}</code> for optional parts. Values are HTML-escaped; <code>{"{{{content}}}"}</code> (triple braces) inserts raw HTML and is meant for the layout.</p>
+          </details>
+          <div className="row" style={{ marginTop: 12 }}>
+            {!isLayout && <label className="toggle" style={{ margin: 0 }}><input type="checkbox" checked={t.enabled} onChange={(e) => setT({ ...t, enabled: e.target.checked })} /> Send this email</label>}
+            <span style={{ flex: 1 }} />
+            {t.customized && <button className="btn" onClick={reset}>Reset to default</button>}
+            <button className="btn pri" onClick={save}>Save template</button>
+          </div>
+        </div>
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div style={{ fontSize: 12, color: "var(--muted)" }}>Preview with sample data</div>
+          {preview && <>
+            {!isLayout && <div style={{ fontWeight: 600, margin: "6px 0 10px" }}>{preview.subject}</div>}
+            {view === "html"
+              ? <iframe title="Email preview" sandbox="" srcDoc={preview.html} style={{ width: "100%", height: 480, border: "1px solid var(--line)", borderRadius: 8, background: "#fff" }} />
+              : <pre style={{ whiteSpace: "pre-wrap", fontSize: 13, border: "1px solid var(--line)", borderRadius: 8, padding: 12 }}>{preview.text}</pre>}
+          </>}
+          {!isLayout && (
+            <div className="row" style={{ marginTop: 10 }}>
+              <input type="email" value={to} onChange={(e) => setTo(e.target.value)} />
+              <button className="btn" onClick={test}>Send test</button>
+            </div>
+          )}
+          {!isLayout && <p style={{ fontSize: 12, color: "var(--muted)", marginBottom: 0 }}>The test uses the saved version and this module's routing.</p>}
+        </div>
       </div>
     </>
+  );
+}
+
+function EmailLog({ say }: { say: Say }) {
+  const [items, setItems] = useState<Any[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [f, setF] = useState({ status: "", module: "", q: "" });
+  const load = async (before?: number) => {
+    const qs = new URLSearchParams(Object.entries({ ...f, ...(before ? { before: String(before) } : {}) }).filter(([, v]) => v) as [string, string][]);
+    try {
+      const r = await call<Any>(`/api/platform/email/log?${qs}`);
+      setItems(before ? [...items, ...r.items] : r.items); setNext(r.next);
+    } catch (e) { say(msg(e), true); }
+  };
+  useEffect(() => { load(); }, [f.status, f.module]); // eslint-disable-line
+  const color: Record<string, string> = { sent: "ok", failed: "err", logged: "", skipped: "" };
+  return (
+    <div className="card">
+      <div className="row" style={{ marginBottom: 10 }}>
+        <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} style={{ maxWidth: 150 }}><option value="">All statuses</option>{["sent", "failed", "logged", "skipped"].map((s) => <option key={s}>{s}</option>)}</select>
+        <select value={f.module} onChange={(e) => setF({ ...f, module: e.target.value })} style={{ maxWidth: 170 }}><option value="">All modules</option>{["auth", "security", "invitations", "notifications", "system"].map((s) => <option key={s}>{s}</option>)}</select>
+        <input placeholder="Recipient or subject" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} onKeyDown={(e) => e.key === "Enter" && load()} />
+        <button className="btn" onClick={() => load()}>Search</button>
+      </div>
+      {items.length === 0 ? <p className="sub">No emails yet.</p> : (
+        <table><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Module</th><th>Provider</th><th>Status</th></tr></thead><tbody>
+          {items.map((x) => (
+            <tr key={x.id}>
+              <td style={{ whiteSpace: "nowrap" }}>{when(x.createdAt)}</td><td>{x.recipient}</td><td>{x.subject}</td><td><code>{x.module}</code></td>
+              <td>{x.provider ?? "—"}{x.failover && <> <span className="pill">fallback</span></>}</td>
+              <td><span className={`pill ${color[x.status]}`} title={x.error ?? ""}>{x.status}</span></td>
+            </tr>
+          ))}
+        </tbody></table>
+      )}
+      {next && <p><button className="btn" onClick={() => load(next)}>Load more</button></p>}
+    </div>
   );
 }
 
@@ -276,66 +531,88 @@ export function StorageSettings({ say }: { say: Say }) {
 
 /* ------------------------------------------------------------------ integrations */
 const EVENTS = ["task.created", "task.completed", "task.moved", "comment.created", "project.created", "file.added"];
+const CONN_TYPES: Record<string, { label: string; urlLabel: string; hint: string }> = {
+  slack: { label: "Slack", urlLabel: "Incoming webhook URL", hint: "Slack → Apps → Incoming Webhooks → Add to channel." },
+  teams: { label: "Microsoft Teams", urlLabel: "Incoming webhook URL", hint: "Teams channel → Workflows (or Connectors) → Incoming webhook." },
+  discord: { label: "Discord", urlLabel: "Webhook URL", hint: "Discord channel → Edit → Integrations → Webhooks." },
+  webhook: { label: "Webhook (JSON)", urlLabel: "Endpoint URL", hint: "JSON POST per event, signed with X-Signature: sha256=HMAC(secret, body); X-Delivery is an idempotency id." },
+};
+
 export function Integrations({ say }: { say: Say }) {
   const { v, setV, save } = useSettings("integrations", say);
-  const [slackUrl, setSlackUrl] = useState("");
   const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [workspaces, setWorkspaces] = useState<Any[]>([]);
+  const [adding, setAdding] = useState("slack");
+  useEffect(() => { call<Any>("/api/platform/workspaces").then((r) => setWorkspaces(r.workspaces ?? [])).catch(() => {}); }, []);
   if (!v) return null;
-  const set = (k: string, val: unknown) => setV({ ...v, [k]: val });
-  const setHook = (i: number, k: string, val: unknown) => set("webhooks", v.webhooks.map((w: Any, j: number) => (j === i ? { ...w, [k]: val } : w)));
+  const conns: Any[] = v.connections;
+  const setConn = (i: number, k: string, val: unknown) => setV({ ...v, connections: conns.map((c, j) => (j === i ? { ...c, [k]: val } : c)) });
   const doSave = async () => {
-    const vals: Any = { slackEnabled: v.slackEnabled, slackEvents: v.slackEvents, webhooks: v.webhooks };
-    const sec: Any = { ...(slackUrl ? { slackWebhookUrl: slackUrl } : {}) };
-    for (const [id, s] of Object.entries(secrets)) if (s) sec[`webhook:${id}`] = s;
-    if (await save(vals, sec)) { setSlackUrl(""); setSecrets({}); }
+    const sec: Any = {};
+    for (const [k, s] of Object.entries(secrets)) if (s) sec[k] = s;
+    if (await save({ connections: conns }, sec)) setSecrets({});
   };
-  const test = async (target: string) => {
+  const test = async (id: string) => {
     try {
-      const r = await call<Any>("/api/platform/integrations/test", { method: "POST", json: { target } });
+      const r = await call<Any>("/api/platform/integrations/test", { method: "POST", json: { target: id } });
       say(r.ok ? "Test delivered" : `Failed: ${r.results?.[0]?.error ?? "no response"}`, !r.ok);
     } catch (e) { say(msg(e), true); }
+  };
+  const add = () => {
+    const id = `${adding}-${Math.random().toString(36).slice(2, 7)}`;
+    setV({ ...v, connections: [...conns, { id, type: adding, name: CONN_TYPES[adding].label, enabled: true, events: adding === "webhook" ? ["*"] : ["task.completed", "project.created", "comment.created"], workspaces: [], url: "" }] });
   };
   const evToggle = (list: string[], e: string) => (list.includes(e) ? list.filter((x) => x !== e) : [...list.filter((x) => x !== "*"), e]);
   return (
     <>
       <h1>Integrations</h1>
-      <p className="sub">Send activity to other systems. Private projects are never broadcast. URLs and signing secrets are stored encrypted.</p>
-      <div className="card">
-        <div className="row" style={{ justifyContent: "space-between" }}><h2 style={{ margin: 0 }}>Slack</h2>
-          <label className="toggle" style={{ margin: 0 }}><input type="checkbox" checked={v.slackEnabled} onChange={(e) => set("slackEnabled", e.target.checked)} /> Enabled</label></div>
-        <div className="grid2" style={{ marginTop: 10 }}>
-          <Secret label="Incoming webhook URL" has={v.hasSlackWebhookUrl} value={slackUrl} onChange={setSlackUrl} />
-          <Field label="Post when">
-            <div>{EVENTS.map((e) => <label key={e} className="toggle" style={{ padding: "2px 0" }}><input type="checkbox" checked={v.slackEvents.includes(e)} onChange={() => set("slackEvents", evToggle(v.slackEvents, e))} /> <code>{e}</code></label>)}</div>
-          </Field>
-        </div>
-        <button className="btn" onClick={() => test("slack")}>Send test message</button>
+      <p className="sub">Send activity to chat tools and other systems. Add as many connections as you need, each with its own events and workspaces. Private projects are never broadcast; URLs and signing secrets are stored encrypted.</p>
+      <div className="card row">
+        <select value={adding} onChange={(e) => setAdding(e.target.value)} style={{ maxWidth: 220 }}>
+          {Object.entries(CONN_TYPES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
+        </select>
+        <button className="btn" onClick={add}>Add connection</button>
+        <span style={{ flex: 1 }} />
+        <button className="btn pri" onClick={doSave}>Save integrations</button>
       </div>
-      <div className="card">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}><h2 style={{ margin: 0 }}>Webhooks</h2>
-          <button className="btn" onClick={() => set("webhooks", [...v.webhooks, { id: `hook-${Math.random().toString(36).slice(2, 7)}`, name: "New webhook", url: "", enabled: true, events: ["*"] }])}>Add webhook</button></div>
-        <p className="sub">JSON POST per event, signed with <code>X-Signature: sha256=HMAC(secret, body)</code>. <code>X-Delivery</code> is an idempotency id.</p>
-        {v.webhooks.map((w: Any, i: number) => (
-          <div key={w.id} style={{ borderTop: "1px solid var(--line)", paddingTop: 12, marginTop: 12 }}>
+      {conns.length === 0 && <p className="sub">No connections yet.</p>}
+      {conns.map((c, i) => {
+        const T = CONN_TYPES[c.type];
+        const urlKey = `conn:${c.id}:url`, secKey = `conn:${c.id}:secret`;
+        const saved = v[`hasUrl:${c.id}`] !== undefined || v[`hasSecret:${c.id}`] !== undefined;
+        return (
+          <div className="card" key={c.id} style={{ opacity: c.enabled ? 1 : 0.7 }}>
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+              <h2 style={{ margin: 0 }}>{c.name} <span className="pill">{T.label}</span></h2>
+              <label className="toggle" style={{ margin: 0 }}><input type="checkbox" checked={c.enabled} onChange={(e) => setConn(i, "enabled", e.target.checked)} /> Enabled</label>
+            </div>
+            <p className="sub" style={{ marginTop: 0 }}>{T.hint}</p>
             <div className="grid2">
-              <Field label="Name"><input value={w.name} onChange={(e) => setHook(i, "name", e.target.value)} /></Field>
-              <Field label="URL"><input value={w.url} onChange={(e) => setHook(i, "url", e.target.value)} placeholder="https://" /></Field>
-              <Secret label="Signing secret" has={!!v[`hasSecret:${w.id}`]} value={secrets[w.id] ?? ""} onChange={(s) => setSecrets({ ...secrets, [w.id]: s })} />
+              <Field label="Name"><input value={c.name} onChange={(e) => setConn(i, "name", e.target.value)} /></Field>
+              {c.type === "webhook"
+                ? <Field label={T.urlLabel}><input value={c.url} onChange={(e) => setConn(i, "url", e.target.value)} placeholder="https://" /></Field>
+                : <Secret label={T.urlLabel} has={!!v[`hasUrl:${c.id}`]} value={secrets[urlKey] ?? ""} onChange={(s) => setSecrets({ ...secrets, [urlKey]: s })} />}
+              {c.type === "webhook" && <Secret label="Signing secret" has={!!v[`hasSecret:${c.id}`]} value={secrets[secKey] ?? ""} onChange={(s) => setSecrets({ ...secrets, [secKey]: s })} />}
               <Field label="Events">
-                <div><label className="toggle" style={{ padding: "2px 0" }}><input type="checkbox" checked={w.events.includes("*")} onChange={(e) => setHook(i, "events", e.target.checked ? ["*"] : [])} /> All events</label>
-                  {!w.events.includes("*") && EVENTS.map((e) => <label key={e} className="toggle" style={{ padding: "2px 0" }}><input type="checkbox" checked={w.events.includes(e)} onChange={() => setHook(i, "events", evToggle(w.events, e))} /> <code>{e}</code></label>)}</div>
+                <div><label className="toggle" style={{ padding: "2px 0" }}><input type="checkbox" checked={c.events.includes("*")} onChange={(e) => setConn(i, "events", e.target.checked ? ["*"] : ["task.completed"])} /> All events</label>
+                  {!c.events.includes("*") && EVENTS.map((e) => <label key={e} className="toggle" style={{ padding: "2px 0" }}><input type="checkbox" checked={c.events.includes(e)} onChange={() => setConn(i, "events", evToggle(c.events, e))} /> <code>{e}</code></label>)}</div>
+              </Field>
+              <Field label="Workspaces" hint="None selected = every workspace.">
+                <div style={{ maxHeight: 160, overflow: "auto" }}>{workspaces.length === 0 ? <span style={{ color: "var(--muted)" }}>All workspaces</span> : workspaces.map((w) => (
+                  <label key={w.id} className="toggle" style={{ padding: "2px 0" }}><input type="checkbox" checked={c.workspaces.includes(w.id)}
+                    onChange={() => setConn(i, "workspaces", c.workspaces.includes(w.id) ? c.workspaces.filter((x: string) => x !== w.id) : [...c.workspaces, w.id])} /> {w.name}</label>
+                ))}</div>
               </Field>
             </div>
-            <div className="row">
-              <label className="toggle" style={{ margin: 0 }}><input type="checkbox" checked={w.enabled} onChange={(e) => setHook(i, "enabled", e.target.checked)} /> Enabled</label>
+            <div className="row" style={{ marginTop: 8 }}>
               <span style={{ flex: 1 }} />
-              <button className="btn" onClick={() => test(w.id)}>Send test</button>
-              <button className="btn dan" onClick={() => set("webhooks", v.webhooks.filter((_: Any, j: number) => j !== i))}>Remove</button>
+              <button className="btn" onClick={() => test(c.id)} disabled={!saved} title={saved ? "" : "Save first"}>Send test</button>
+              <button className="btn dan" onClick={() => setV({ ...v, connections: conns.filter((_, j) => j !== i) })}>Remove</button>
             </div>
           </div>
-        ))}
-      </div>
-      <p><button className="btn pri" onClick={doSave}>Save integrations</button></p>
+        );
+      })}
+      {conns.length > 0 && <p><button className="btn pri" onClick={doSave}>Save integrations</button></p>}
     </>
   );
 }

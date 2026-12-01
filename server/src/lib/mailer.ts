@@ -1,111 +1,163 @@
 /**
- * Outgoing email, configured by super admins (Platform → Email):
- *   smtp     any SMTP server (SES, SendGrid, Postmark, Mailgun, Microsoft 365, Google Workspace, Postfix)
- *   webhook  POST the message as JSON to your own service (n8n, Zapier, a relay)
- *   log      print links to the server log (development)
- * Until a super admin saves email settings, MAIL_WEBHOOK_URL from the environment is honoured.
- * Every message is rendered with the platform branding.
+ * Admin-managed email (Admin console → Platform → Email):
+ *   providers  any number of SMTP servers / email webhooks, each with encrypted credentials
+ *   routing    per module (auth, security, invitations, notifications, system): provider + fallback
+ *   templates  built-in defaults, overridable per template (subject / HTML / text), on/off
+ *   log        every send attempt with provider, status and failover
+ * With no provider configured, MAIL_WEBHOOK_URL (env) is used, else messages are only logged.
  */
 import nodemailer, { type Transporter } from "nodemailer";
-import { platform, secret, branding } from "./platform";
+import { sql, type Db } from "./db";
+import { decrypt } from "./crypto";
+import { branding, platform } from "./platform";
 import { log } from "./logger";
-
-export type Mail = { to: string; subject: string; text: string; link?: string; linkLabel?: string };
-export type MailResult = { delivered: boolean; provider: string; error?: string; messageId?: string };
+import { ALL_TEMPLATES, LAYOUT, render, templateDef, type Module } from "./email-templates";
 
 export const appUrl = () => (process.env.APP_URL ?? "http://localhost:8080").replace(/\/$/, "");
 
-let cached: { key: string; t: Transporter } | null = null;
-async function transport() {
-  const p = await platform();
-  const e = p.settings.email;
-  const pass = await secret("email", "smtpPassword");
-  const key = JSON.stringify([e.smtpHost, e.smtpPort, e.smtpSecurity, e.smtpUser, pass, p.versions.email]);
-  if (cached?.key === key) return cached.t;
-  cached?.t.close();
+export type ProviderRow = {
+  id: string; name: string; type: "smtp" | "webhook"; enabled: boolean; isDefault: boolean; updatedAt: Date;
+  config: { host?: string; port?: number; security?: "starttls" | "tls" | "none"; user?: string; fromName?: string; fromEmail?: string; replyTo?: string; webhookUrl?: string };
+  secrets: { password?: string; token?: string };
+  rawToken?: string; // env fallback only
+};
+export type SendResult = { delivered: boolean; status: "sent" | "failed" | "logged" | "skipped"; provider?: string; providerId?: string; failover?: boolean; error?: string; messageId?: string };
+type Rendered = { subject: string; html: string; text: string };
+
+/* ------------------------------------------------------------------ templates */
+type TplRow = { key: string; subject: string; html: string; text: string; enabled: boolean };
+
+export async function loadTemplate(db: Db, key: string) {
+  const def = templateDef(key);
+  if (!def) throw new Error(`Unknown email template ${key}`);
+  const [o] = await db<TplRow[]>`SELECT key, subject, html, text, enabled FROM email_templates WHERE key = ${key}`.catch(() => [] as TplRow[]);
+  return { def, subject: o?.subject ?? def.subject, html: o?.html ?? def.html, text: o?.text ?? def.text, enabled: o?.enabled ?? true, customized: !!o };
+}
+
+async function brandData() {
+  const b = await branding();
+  return {
+    productName: b.productName, companyName: b.companyName, appUrl: appUrl(), supportEmail: b.supportEmail, year: String(new Date().getFullYear()),
+    primaryColor: b.primaryColor, copyright: b.copyright, logoUrl: `${appUrl()}/api/branding/asset/logo`,
+  };
+}
+
+/** Renders a template (optionally with unsaved edits) inside the base layout. */
+export async function renderTemplate(db: Db, key: string, data: Record<string, unknown>, override?: Partial<Rendered>): Promise<Rendered> {
+  const t = await loadTemplate(db, key);
+  const layout = key === LAYOUT.key ? null : await loadTemplate(db, LAYOUT.key);
+  const vars = { ...(await brandData()), ...data };
+  const subject = render(override?.subject ?? t.subject, vars, "text").replace(/\s+/g, " ").trim();
+  const bodyHtml = render(override?.html ?? t.html, vars, "html");
+  const bodyText = render(override?.text ?? t.text, vars, "text");
+  if (!layout) return { subject, html: bodyHtml, text: bodyText };
+  return {
+    subject,
+    html: render(layout.html, { ...vars, subject, content: bodyHtml }, "html"),
+    text: render(layout.text, { ...vars, subject, content: bodyText }, "text").trim(),
+  };
+}
+
+/* ------------------------------------------------------------------ providers */
+const transports = new Map<string, { stamp: number; t: Transporter }>();
+
+function transportFor(p: ProviderRow) {
+  const stamp = new Date(p.updatedAt).getTime();
+  const hit = transports.get(p.id);
+  if (hit?.stamp === stamp) return hit.t;
+  hit?.t.close();
+  const c = p.config;
   const t = nodemailer.createTransport({
-    host: e.smtpHost,
-    port: e.smtpPort,
-    secure: e.smtpSecurity === "tls",
-    requireTLS: e.smtpSecurity === "starttls",
-    ignoreTLS: e.smtpSecurity === "none",
-    auth: e.smtpUser ? { user: e.smtpUser, pass } : undefined,
-    pool: true,
-    maxConnections: 3,
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-    tls: { minVersion: "TLSv1.2" },
+    host: c.host, port: c.port ?? 587, secure: c.security === "tls", requireTLS: c.security === "starttls", ignoreTLS: c.security === "none",
+    auth: c.user ? { user: c.user, pass: p.secrets.password ? decrypt(p.secrets.password) : "" } : undefined,
+    pool: true, maxConnections: 3, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000, tls: { minVersion: "TLSv1.2" },
   });
-  cached = { key, t };
+  transports.set(p.id, { stamp, t });
   return t;
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
-export async function renderMail(m: Mail) {
-  const b = await branding();
-  const logo = `${appUrl()}/api/branding/asset/logo`;
-  const button = m.link
-    ? `<p style="margin:28px 0"><a href="${esc(m.link)}" style="background:${b.primaryColor};color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600;display:inline-block">${esc(m.linkLabel ?? "Open")}</a></p>
-       <p style="color:#6b6a66;font-size:12px">If the button doesn't work, paste this link into your browser:<br><span style="word-break:break-all">${esc(m.link)}</span></p>`
-    : "";
-  const html = `<!doctype html><html><body style="margin:0;background:#f5f5f4;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d1c1a">
-  <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 12px"><tr><td align="center">
-  <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border-radius:12px;padding:32px;border:1px solid #e7e5e4">
-    <tr><td><img src="${logo}" alt="${esc(b.productName)}" height="32" style="height:32px;display:block;margin-bottom:24px"></td></tr>
-    <tr><td style="font-size:15px;line-height:1.6">
-      <h1 style="font-size:20px;margin:0 0 12px">${esc(m.subject)}</h1>
-      <p style="margin:0;white-space:pre-line">${esc(m.text)}</p>${button}
-    </td></tr>
-  </table>
-  <p style="color:#8a8780;font-size:12px;margin-top:16px">${esc(b.copyright)}${b.supportEmail ? ` · <a href="mailto:${esc(b.supportEmail)}" style="color:#8a8780">${esc(b.supportEmail)}</a>` : ""}</p>
-  </td></tr></table></body></html>`;
-  const text = `${m.text}${m.link ? `\n\n${m.linkLabel ?? "Open"}: ${m.link}` : ""}\n\n— ${b.productName}\n${b.copyright}`;
-  return { html, text, brand: b };
+/** Sends through one provider; throws on failure. */
+export async function deliverVia(p: ProviderRow, to: string, msg: Rendered, productName: string) {
+  const c = p.config;
+  const fromName = c.fromName || productName;
+  if (p.type === "smtp") {
+    if (!c.host || !c.fromEmail) throw new Error("SMTP host and From address must be set");
+    const info = await transportFor(p).sendMail({ from: { name: fromName, address: c.fromEmail }, replyTo: c.replyTo || undefined, to, subject: msg.subject, text: msg.text, html: msg.html });
+    return info.messageId as string;
+  }
+  if (!c.webhookUrl) throw new Error("Webhook URL is not set");
+  const token = p.rawToken ?? (p.secrets.token ? decrypt(p.secrets.token) : "");
+  const res = await fetch(c.webhookUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ to, from: { name: fromName, email: c.fromEmail || null }, subject: msg.subject, text: msg.text, html: msg.html }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Webhook responded ${res.status}`);
+  return undefined;
 }
 
-export async function sendMail(m: Mail): Promise<MailResult> {
-  const p = await platform();
-  const e = p.settings.email;
-  const configured = p.versions.email > 0;
-  const provider = configured ? e.provider : process.env.MAIL_WEBHOOK_URL ? "webhook" : "log";
-  const { html, text, brand } = await renderMail(m);
-  const subject = m.subject.includes(brand.productName) ? m.subject : `${m.subject} — ${brand.productName}`;
-  const fromName = e.fromName || brand.productName;
+export async function providers(db: Db) {
+  return db<ProviderRow[]>`SELECT id, name, type, config, secrets, enabled, is_default, updated_at FROM email_providers ORDER BY is_default DESC, created_at`;
+}
 
+/** Ordered candidates for a module: route provider (or default), then route fallback. */
+async function candidates(db: Db, module: Module): Promise<ProviderRow[]> {
+  const all = (await providers(db).catch(() => [] as ProviderRow[])).filter((p) => p.enabled);
+  const [r] = await db<{ providerId: string | null; fallbackId: string | null }[]>`SELECT provider_id, fallback_id FROM email_routes WHERE module = ${module}`.catch(() => []);
+  const primary = all.find((p) => p.id === r?.providerId) ?? all.find((p) => p.isDefault) ?? all[0];
+  const fallback = all.find((p) => p.id === r?.fallbackId);
+  return [primary, fallback].filter((p, i, a): p is ProviderRow => !!p && a.findIndex((x) => x?.id === p.id) === i);
+}
+
+async function writeLog(db: Db, row: { template?: string; module: string; providerId?: string; provider?: string; to: string; subject: string; status: SendResult["status"]; failover?: boolean; error?: string; messageId?: string; workspaceId?: string | null }) {
+  await db`INSERT INTO email_log (template, module, provider_id, provider, recipient, subject, status, failover, error, message_id, workspace_id)
+           VALUES (${row.template ?? null}, ${row.module}, ${row.providerId ?? null}, ${row.provider ?? null}, ${row.to}, ${row.subject.slice(0, 300)},
+                   ${row.status}, ${row.failover ?? false}, ${row.error?.slice(0, 500) ?? null}, ${row.messageId ?? null}, ${row.workspaceId ?? null})`.catch(() => {});
+}
+
+/**
+ * Renders `key` and sends it to `to` through the module's providers (primary, then fallback).
+ * Never throws: returns the outcome, and every attempt is written to the email log.
+ */
+export async function sendTemplate(key: string, to: string, data: Record<string, unknown>, opts: { db?: Db; workspaceId?: string | null; providerId?: string } = {}): Promise<SendResult> {
+  const db = opts.db ?? sql();
   try {
-    if (provider === "smtp") {
-      if (!e.smtpHost || !e.fromEmail) throw new Error("SMTP host and From address must be set");
-      const info = await (await transport()).sendMail({
-        from: { name: fromName, address: e.fromEmail },
-        replyTo: e.replyTo || brand.supportEmail || undefined,
-        to: m.to,
-        subject,
-        text,
-        html,
-      });
-      log.info({ to: m.to, subject, messageId: info.messageId }, "mail sent");
-      return { delivered: true, provider, messageId: info.messageId };
+    await platform(db); // warm the settings cache with this connection (the worker passes its own)
+    const t = await loadTemplate(db, key);
+    const module = t.def.module;
+    const msg = await renderTemplate(db, key, data);
+    if (!t.enabled) {
+      await writeLog(db, { template: key, module, to, subject: msg.subject, status: "skipped", error: "template disabled", workspaceId: opts.workspaceId });
+      return { delivered: false, status: "skipped" };
     }
-    if (provider === "webhook") {
-      const url = configured ? e.webhookUrl : process.env.MAIL_WEBHOOK_URL!;
-      const token = configured ? await secret("email", "webhookToken") : process.env.MAIL_WEBHOOK_TOKEN ?? "";
-      if (!url) throw new Error("Email webhook URL is not set");
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ to: m.to, from: { name: fromName, email: e.fromEmail || null }, subject, text, html, link: m.link ?? null }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) throw new Error(`webhook responded ${res.status}`);
-      return { delivered: true, provider };
+    const brand = await branding();
+    let list = await candidates(db, module);
+    if (opts.providerId) list = (await providers(db)).filter((p) => p.id === opts.providerId);
+    if (!list.length && process.env.MAIL_WEBHOOK_URL)
+      list = [{ id: "env", name: "MAIL_WEBHOOK_URL (env)", type: "webhook", enabled: true, isDefault: true, updatedAt: new Date(0), config: { webhookUrl: process.env.MAIL_WEBHOOK_URL }, secrets: {}, rawToken: process.env.MAIL_WEBHOOK_TOKEN }];
+    if (!list.length) {
+      log.info({ to, subject: msg.subject, template: key }, "[mail] no email provider configured — logged only");
+      await writeLog(db, { template: key, module, to, subject: msg.subject, status: "logged", workspaceId: opts.workspaceId });
+      return { delivered: false, status: "logged" };
     }
-    log.info({ to: m.to, subject, link: m.link }, "[mail] (log only — configure Platform → Email to deliver)");
-    return { delivered: false, provider: "log" };
-  } catch (err) {
-    const error = (err as Error).message;
-    log.error({ to: m.to, subject, provider, err: error }, "mail delivery failed");
-    return { delivered: false, provider, error };
+    const errors: string[] = [];
+    for (const [i, p] of list.entries()) {
+      try {
+        const messageId = await deliverVia(p, to, msg, brand.productName);
+        await writeLog(db, { template: key, module, providerId: p.id, provider: p.name, to, subject: msg.subject, status: "sent", failover: i > 0, messageId, error: errors.join("; ") || undefined, workspaceId: opts.workspaceId });
+        return { delivered: true, status: "sent", provider: p.name, providerId: p.id, failover: i > 0, messageId };
+      } catch (e) {
+        errors.push(`${p.name}: ${(e as Error).message}`);
+        log.warn({ provider: p.name, template: key, err: (e as Error).message }, "mail provider failed");
+      }
+    }
+    await writeLog(db, { template: key, module, providerId: list[0].id, provider: list.map((p) => p.name).join(" → "), to, subject: msg.subject, status: "failed", error: errors.join("; "), workspaceId: opts.workspaceId });
+    return { delivered: false, status: "failed", error: errors.join("; ") };
+  } catch (e) {
+    log.error({ template: key, err: (e as Error).message }, "sendTemplate failed");
+    return { delivered: false, status: "failed", error: (e as Error).message };
   }
 }
+
+export const TEMPLATE_KEYS = ALL_TEMPLATES.map((t) => t.key);

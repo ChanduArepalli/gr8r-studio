@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { patchOf } from "@/lib/schemas";
 import { sql } from "@/lib/db";
 import { body, json, noContent, route, type RouteCtx } from "@/lib/http";
 import { requireWorkspace } from "@/lib/access";
@@ -19,7 +20,7 @@ export const GET = route(async (req: NextRequest, { params }: P) => {
 
 export const PATCH = route(async (req: NextRequest, { params }: P) => {
   const { id } = await params;
-  const v = await body(req, SsoIn.partial());
+  const v = await body(req, patchOf(SsoIn));
   return json(await withCtx(req, async (t, ctx) => {
     const [cur] = await t`SELECT * FROM sso_connections WHERE id = ${id} AND workspace_id = ${ctx.workspaceId}`;
     if (!cur) throw notFound("SSO connection");

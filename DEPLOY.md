@@ -129,9 +129,14 @@ Branding, email, storage credentials, integrations and the sign-up policy are ma
   - company name (default **Avengers**), product name (default **Avengers Portal**), copyright (`{year}` supported), colour, support/terms/privacy links
   - logo, dark logo, icon and favicon uploads
   - used across the app, sign-in pages, emails and authenticator apps
-- **Email:** SMTP (SES, SendGrid, Postmark, Microsoft 365, Google Workspace, any server), a webhook, or log only. Use **Send test email** after saving.
+- **Email:**
+  - **Providers:** add any number of SMTP servers (SES, SendGrid, Postmark, Mailgun, Microsoft 365, Google Workspace, your own) or email webhooks. One is the default. Use **Send test** on each.
+  - **Routing:** choose the provider and a fallback for each module: Account & sign-in, Security alerts, Invitations, Notifications, System. If the provider fails, the fallback is used, and this is marked in the log.
+  - **Templates:** edit the subject, HTML and text of every email, and the shared layout. Includes a live preview, a test send, reset to default and on/off.
+  - **Delivery log:** every email with its provider, status and errors.
+  - With no provider, emails are only written to the server log.
 - **File storage:** `env` (the `STORAGE_DRIVER` below), a local folder, or S3-compatible. **Test connection** writes, reads and deletes a probe object.
-- **Integrations:** Slack incoming webhook, plus outbound webhooks signed with `X-Signature: sha256=HMAC(secret, body)`.
+- **Integrations:** any number of connections: Slack, Microsoft Teams, Discord (incoming webhooks) and outbound JSON webhooks signed with `X-Signature: sha256=HMAC(secret, body)`. Each has its own events and, optionally, specific workspaces.
 - **Sign-up & access:** open or invite-only, allowed email domains, announcement banner.
 
 Secrets entered there are encrypted with `ENCRYPTION_KEY` and can't be read back, only replaced. **Back up `ENCRYPTION_KEY`.**

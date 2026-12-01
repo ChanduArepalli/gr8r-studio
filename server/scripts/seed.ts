@@ -254,9 +254,9 @@ async function main() {
       await q`INSERT INTO activity (id, workspace_id, actor_id, verb, task_id, project_id, extra, created_at)
               VALUES (${a.id}, 'w1', ${a.by}, ${a.verb}, ${a.task}, ${a.project}, ${a.extra}, ${a.at})`;
     for (const x of notifs)
-      await q`INSERT INTO notifications (id, workspace_id, user_id, actor_id, type, task_id, project_id, text, snippet, read_at, created_at)
+      await q`INSERT INTO notifications (id, workspace_id, user_id, actor_id, type, task_id, project_id, text, snippet, read_at, created_at, email_state)
               VALUES (${x.id}, 'w1', 'm1', ${x.by}, ${x.type}, ${x.task ?? null}, ${x.project ?? null}, ${x.text}, ${x.snippet},
-                      ${x.read ? x.at : null}, ${x.at})`;
+                      ${x.read ? x.at : null}, ${x.at}, 'skipped')`; // demo data: never emailed
     for (const f of files)
       await q`INSERT INTO files (id, workspace_id, project_id, task_id, uploaded_by, name, kind, size_label, created_at)
               VALUES (${f.id}, 'w1', ${f.project}, ${f.task ?? null}, ${f.by}, ${f.name}, ${f.type}, ${f.size}, ${f.at})`;

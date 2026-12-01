@@ -2,6 +2,74 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Admin-managed email (multiple providers, routing, templates) and integration connections
+
+Requested: everything is managed by the admin as dynamic integrations; multiple SMTP services, chosen per module; email templates editable by the admin.
+
+**Database (`004_email_integrations.sql`):**
+
+- `email_providers`: any number of SMTP servers or email webhooks. `config` jsonb holds host, port, security, user, From name and address, Reply-to and webhook URL. `secrets` (password, token) are AES-256-GCM encrypted and write-only. One default provider. The last test result is stored.
+- `email_routes`: one row per module (`auth`, `security`, `invitations`, `notifications`, `system`), each with a provider and a fallback. NULL provider means the default.
+- `email_templates`: overrides of the built-in templates (subject, HTML, text, on/off, version).
+- `email_log`: every send, with template, module, provider, recipient, status (`sent` / `failed` / `logged` / `skipped`), failover flag and error.
+- `notifications.email_state`: the outbox for notification emails. Existing rows are marked `skipped`.
+- **Upgrade:** the 003 single email setting becomes the default provider, and Slack plus webhooks become integration connections. Encrypted values are moved as they are.
+
+**Email (`lib/mailer.ts`, `lib/email-templates.ts`, `lib/email-admin.ts`):**
+
+- `sendTemplate(key, to, data)` renders the template (the override, else the built-in) inside the editable base layout, then sends through the module's provider and falls back on failure. Every attempt is logged. It never throws.
+- Fallback chain: route provider (or the default), then the route fallback. With no providers, `MAIL_WEBHOOK_URL`, else log only.
+- **Template syntax:**
+  - `{{var}}`: HTML-escaped
+  - `{{{var}}}`: raw
+  - `{{#if var}}…{{else}}…{{/if}}`
+  - Brand variables are always available: product and company name, colour, logo, copyright, support email, app URL.
+- **Built-in templates:**
+  - `auth.verify_email`, `auth.password_reset`
+  - `security.password_changed`, `security.two_factor_changed`
+  - `invitations.member_invite`
+  - `notifications.task_assigned`, `notifications.mentioned`, `notifications.commented`
+  - `system.test`
+  - `layout.base`
+- **New emails:**
+  - Security alerts on password change or reset and on 2FA on/off, with the time and IP (`lib/security-mail.ts`).
+  - Notification emails for assignment, @mention and comment. These honour each user's `email_assign` / `email_mention` / `email_comment` preferences (defaults on / on / off).
+- **Notification emails are sent by a new worker job, `notification-emails`** (every 20 s, outbox on `notifications.email_state`). Mail goes out only after the change is committed, and a slow SMTP server never delays a save.
+- **API (super admin):**
+  - `/api/platform/email/providers` (CRUD), `providers/:id/test`
+  - `/api/platform/email/routes` (GET/PUT)
+  - `/api/platform/email/templates`, `templates/:key` (GET / PUT / DELETE = reset), `templates/:key/preview`, `templates/:key/test`
+  - `/api/platform/email/log`
+  - All changes are audited.
+
+**Integrations (`lib/integrations.ts`):**
+
+- Integrations are now a list of **connections**: Slack, Microsoft Teams, Discord and generic webhooks, as many as needed.
+- Each connection has its own events and optional workspace scope.
+- Payloads per type:
+  - Slack: mrkdwn
+  - Teams: MessageCard in the brand colour, with an "Open task" button
+  - Discord: embed, with mentions disabled
+  - Webhook: JSON signed with `X-Signature`
+- Chat webhook URLs and signing secrets are encrypted (`conn:<id>:url|secret`). Removing a connection deletes its secrets.
+
+**Admin console:**
+
+- **Platform → Email** now has four tabs: Providers (add, edit, test, make default), Routing (provider and fallback per module), Templates (editor with live preview in a sandboxed frame, variables list, send test, reset, on/off, editable layout) and Delivery log (filters).
+- **Platform → Integrations** is a connections editor.
+- The overview shows the providers, 24-hour delivery and failover counts, and connections.
+
+**Bug fixed (pre-existing):** zod v4's `.partial()` still applies field defaults. As a result, a partial `PATCH /api/admin/settings` (for example, changing only "guests allowed") silently reset `require2fa` and other policies to their defaults, and SSO connection edits could reset `enforce` / `jit`. The new `patchOf()` (`lib/schemas.ts`) builds patch schemas without defaults. Regression tests were added.
+
+**Also:** demo-seeded notifications are marked as never-emailed.
+
+**Tests:**
+
+- Platform suite: 104 checks (was 58). It runs against two SMTP sinks and covers per-module routing, failover, the log, template override, disable, reset and layout, previews, security alerts, notification emails and preferences, Teams/Discord payloads, workspace scoping and secret cleanup.
+- Enterprise: 90 (was 88).
+- Core: 86.
+- The 003 → 004 upgrade path was verified with real old-style settings.
+
 ## 2026-11-29 — Avengers Portal branding and super-admin platform controls
 
 Requested:

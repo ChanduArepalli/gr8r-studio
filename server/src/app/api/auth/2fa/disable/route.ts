@@ -6,6 +6,7 @@ import { rateLimit, requireAuth } from "@/lib/auth";
 import { ApiError, forbidden } from "@/lib/errors";
 import { checkSecondFactor } from "@/lib/totp";
 import { audit } from "@/lib/audit";
+import { securityAlert } from "@/lib/security-mail";
 
 /** Turns 2FA off. Requires a current code (or a recovery code) and no workspace policy requiring it. */
 export const POST = route(async (req: NextRequest) => {
@@ -23,5 +24,6 @@ export const POST = route(async (req: NextRequest) => {
               recovery_codes = '{}' WHERE id = ${a.user.id}`;
     await audit(t, { actor: { id: a.user.id, email: a.user.email }, action: "user.2fa_disabled", targetType: "user", targetId: a.user.id });
   });
+  void securityAlert("security.two_factor_changed", a.user.id, { action: "turned off" });
   return json({ enabled: false });
 });

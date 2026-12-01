@@ -7,8 +7,7 @@ import { withCtx } from "@/lib/handlers";
 import { membersQuery, toMember } from "@/lib/model";
 import { putMember } from "@/lib/domain";
 import { genId } from "@/lib/resources";
-import { sendMail, appUrl } from "@/lib/mailer";
-import { branding } from "@/lib/platform";
+import { sendTemplate, appUrl } from "@/lib/mailer";
 
 export const GET = route(async (req: NextRequest) => {
   const ctx = await requireWorkspace(req);
@@ -29,12 +28,11 @@ export const POST = route(async (req: NextRequest) => {
   const out = await withCtx(req, async (t, ctx) => {
     const name = v.name || v.email.split("@")[0].replace(/\b\w/g, (c) => c.toUpperCase());
     const r = await putMember(t, ctx, { id: genId("m"), name, email: v.email, role: v.role, team: v.team ?? "", title: v.title ?? "Member", status: "invited" });
-    return { ...r, inviter: ctx.user.name };
+    const [w] = await t<{ name: string }[]>`SELECT name FROM workspaces WHERE id = ${ctx.workspaceId}`;
+    return { ...r, inviter: ctx.user.name, workspaceName: w.name, workspaceId: ctx.workspaceId };
   }, "admin");
   const link = out.inviteToken ? `${appUrl()}/#accept-invite?token=${out.inviteToken}` : null;
-  if (link) {
-    const b = await branding();
-    await sendMail({ to: v.email, subject: `${out.inviter} invited you to ${b.productName}`, text: `${out.inviter} invited you to collaborate in ${b.productName}.`, linkLabel: "Accept invitation", link });
-  }
+  if (link)
+    await sendTemplate("invitations.member_invite", v.email, { inviterName: out.inviter, workspaceName: out.workspaceName, role: v.role, link }, { workspaceId: out.workspaceId });
   return json({ id: out.id, inviteLink: link }, 201);
 });

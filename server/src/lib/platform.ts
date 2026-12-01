@@ -31,19 +31,6 @@ export const BrandingSchema = z.object({
   privacyUrl: url.default(""),
 });
 
-export const EmailSchema = z.object({
-  provider: z.enum(["smtp", "webhook", "log"]).default("log"),
-  fromName: z.string().max(80).default(""),           // empty → productName
-  fromEmail: z.union([z.string().email(), z.literal("")]).default(""),
-  replyTo: z.union([z.string().email(), z.literal("")]).default(""),
-  smtpHost: z.string().max(255).default(""),
-  smtpPort: z.number().int().min(1).max(65535).default(587),
-  smtpSecurity: z.enum(["starttls", "tls", "none"]).default("starttls"),
-  smtpUser: z.string().max(255).default(""),
-  webhookUrl: url.default(""),
-});
-export const EMAIL_SECRETS = ["smtpPassword", "webhookToken"] as const;
-
 export const StorageSchema = z.object({
   driver: z.enum(["env", "local", "s3"]).default("env"),   // env = use STORAGE_DRIVER / S3_* variables
   s3Bucket: z.string().max(255).default(""),
@@ -56,19 +43,22 @@ export const StorageSchema = z.object({
 });
 export const STORAGE_SECRETS = ["s3SecretAccessKey"] as const;
 
-const Webhook = z.object({
+export const CONNECTION_TYPES = ["slack", "teams", "discord", "webhook"] as const;
+export const Connection = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  type: z.enum(CONNECTION_TYPES),
   name: z.string().trim().min(1).max(80),
-  url: z.string().url(),
   enabled: z.boolean().default(true),
-  events: z.array(z.string().max(40)).max(20).default(["*"]),
+  events: z.array(z.string().max(40)).min(1).max(30).default(["*"]),
+  workspaces: z.array(z.string().max(40)).max(200).default([]), // empty = all workspaces
+  url: z.union([z.string().url(), z.literal("")]).default(""),  // webhook endpoint (signing secret is separate); chat URLs are secrets
 });
+export type Connection = z.infer<typeof Connection>;
 export const IntegrationsSchema = z.object({
-  slackEnabled: z.boolean().default(false),
-  slackEvents: z.array(z.string().max(40)).max(20).default(["task.completed", "project.created", "comment.created"]),
-  webhooks: z.array(Webhook).max(20).default([]),
+  connections: z.array(Connection).max(50).default([]).refine((l) => new Set(l.map((c) => c.id)).size === l.length, "Connection ids must be unique"),
 });
-export const INTEGRATION_SECRETS = ["slackWebhookUrl"] as const; // + webhook:<id> signing secrets
+/** Per-connection secrets: conn:<id>:url (Slack/Teams/Discord incoming-webhook URL) and conn:<id>:secret (HMAC signing secret). */
+export const isConnectionSecret = (name: string) => /^conn:[a-z0-9-]{1,40}:(url|secret)$/.test(name);
 
 export const GeneralSchema = z.object({
   signupMode: z.enum(["env", "open", "invite"]).default("env"),
@@ -76,11 +66,11 @@ export const GeneralSchema = z.object({
   maintenanceBanner: z.string().max(300).default(""),
 });
 
-export const SCHEMAS = { branding: BrandingSchema, email: EmailSchema, storage: StorageSchema, integrations: IntegrationsSchema, general: GeneralSchema } as const;
+export const SCHEMAS = { branding: BrandingSchema, storage: StorageSchema, integrations: IntegrationsSchema, general: GeneralSchema } as const;
 export type Key = keyof typeof SCHEMAS;
 export type Settings = { [K in Key]: z.infer<(typeof SCHEMAS)[K]> };
 export const SECRET_KEYS: Record<Key, readonly string[]> = {
-  branding: [], email: EMAIL_SECRETS, storage: STORAGE_SECRETS, integrations: INTEGRATION_SECRETS, general: [],
+  branding: [], storage: STORAGE_SECRETS, integrations: [], general: [],
 };
 
 /* ------------------------------------------------------------------ cache */
@@ -154,6 +144,10 @@ export async function saveSettings(db: Db, key: Key, patch: Record<string, unkno
     if (v === null || v === "") delete secrets[name];
     else secrets[name] = encrypt(v);
   }
+  if (key === "integrations") {
+    const ids = new Set((value as Settings["integrations"]).connections.map((c) => c.id));
+    for (const name of Object.keys(secrets)) if (!ids.has(name.split(":")[1])) delete secrets[name];
+  }
   await db`
     INSERT INTO platform_settings (key, value, secrets, version, updated_by, updated_at)
     VALUES (${key}, ${db.json(value as never)}, ${db.json(secrets as never)}, 1, ${userId}, now())
@@ -174,7 +168,10 @@ export async function publicView(key: Key) {
   const flags: Record<string, boolean> = {};
   for (const s of SECRET_KEYS[key]) flags[`has${s[0].toUpperCase()}${s.slice(1)}`] = !!p.secrets[key][s];
   if (key === "integrations")
-    for (const w of p.settings.integrations.webhooks) flags[`hasSecret:${w.id}`] = !!p.secrets.integrations[`webhook:${w.id}`];
+    for (const c of p.settings.integrations.connections) {
+      flags[`hasUrl:${c.id}`] = !!p.secrets.integrations[`conn:${c.id}:url`];
+      flags[`hasSecret:${c.id}`] = !!p.secrets.integrations[`conn:${c.id}:secret`];
+    }
   return { ...p.settings[key], ...flags, version: p.versions[key] };
 }
 

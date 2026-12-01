@@ -87,12 +87,15 @@ All original handlers are kept. `VITE_API=off`, or an unreachable API, falls bac
 
 ### Platform administration (`lib/`)
 
-| Module            | Role                                                                                                                                                                                       |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `platform.ts`     | super-admin settings: branding, email, storage, integrations and general groups; encrypted write-only secrets; cache plus Redis invalidation; `requireSuperAdmin`; first-account bootstrap |
-| `mailer.ts`       | SMTP (nodemailer), webhook or log delivery; branded HTML                                                                                                                                   |
-| `integrations.ts` | Slack and signed webhooks fed from the activity feed                                                                                                                                       |
-| `brand-assets.ts` | generated default logo and icon; SVG safety check                                                                                                                                          |
+| Module                               | Role                                                                                                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `platform.ts`                        | super-admin settings: branding, email, storage, integrations and general groups; encrypted write-only secrets; cache plus Redis invalidation; `requireSuperAdmin`; first-account bootstrap |
+| `mailer.ts`                          | `sendTemplate()`: template + layout rendering, per-module routing with fallback across admin-managed SMTP/webhook providers, delivery log                                                  |
+| `email-templates.ts`                 | built-in templates, modules, variables; `{{var}}` / `{{{raw}}}` / `{{#if}}` renderer                                                                                                       |
+| `email-admin.ts`                     | provider schemas, write-only encrypted credentials                                                                                                                                         |
+| `notify-mail.ts`, `security-mail.ts` | notification emails (worker outbox, honours user preferences); password / 2FA security alerts                                                                                              |
+| `integrations.ts`                    | connections (Slack, Teams, Discord, signed webhooks) with per-connection events and workspace scope, fed from the activity feed                                                            |
+| `brand-assets.ts`                    | generated default logo and icon; SVG safety check                                                                                                                                          |
 
 ### Routes (`app/api/`)
 

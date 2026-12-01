@@ -186,6 +186,8 @@ async function main() {
   ok((await owner.post("/api/auth/2fa/enable", { code: totpAt(ownerSecret) })).status === 200, "owner enables 2FA");
   r = await owner.patch("/api/admin/settings", { security: { require2fa: true }, retention: { notificationsDays: 7 } });
   ok(r.status === 200 && r.data.security.require2fa && r.data.retention.notificationsDays === 7, "owner requires 2FA + sets retention");
+  r = await owner.patch("/api/admin/settings", { security: { guestsAllowed: true } });
+  ok(r.data.security.require2fa === true && r.data.retention.notificationsDays === 7, "partial policy update leaves other fields unchanged", r.data);
   const emma = (await login("emma@gr8rstudio.com")).c;
   emma.ws = "w1";
   r = await emma.get("/api/state");
@@ -221,6 +223,8 @@ async function main() {
   const bob = new Client();
   r = await bob.post("/api/auth/register", { name: "Bob", email: `bob@${domain}`, password: "bob-password-123" });
   ok((await admin.patch(`/api/admin/sso/${connId}`, { enforce: true })).status === 200, "enforce SSO for the domain");
+  r = await admin.patch(`/api/admin/sso/${connId}`, { name: "Okta (renamed)" });
+  ok(r.data.enforce === true && r.data.enabled === true, "renaming an SSO connection keeps enforcement", r.data);
   r = await new Client().post("/api/auth/login", { email: `bob@${domain}`, password: "bob-password-123" });
   ok(r.status === 403 && r.data.error.code === "sso_required", "password login blocked for SSO-enforced domains");
   ok((await new Client().post("/api/auth/login", { email: "hello@gr8rstudio.com", password: PW })).data.mfaRequired, "(owner still uses password + 2FA)");
@@ -336,7 +340,7 @@ async function main() {
   const [{ n: oldLeft }] = await pg`SELECT count(*)::int AS n FROM notifications WHERE text = 'ancient'`;
   ok(oldLeft === 0, "worker applied the 7-day notification retention");
   const runs = await pg`SELECT name, last_error FROM job_runs`;
-  ok(runs.length === 5 && runs.every((j) => !j.last_error), "all 5 worker jobs recorded as successful", runs);
+  ok(runs.length === 6 && runs.every((j) => !j.last_error), "all 6 worker jobs recorded as successful", runs);
 
   await pg.end();
   idp.close();

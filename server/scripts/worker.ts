@@ -10,6 +10,7 @@ import pino from "pino";
 import { storage } from "../src/lib/storage";
 import { deliver, pendingEvents } from "../src/lib/integrations";
 import { platform } from "../src/lib/platform";
+import { sendNotificationEmails } from "../src/lib/notify-mail";
 
 const log = pino({ base: { service: "gr8r-worker" }, timestamp: pino.stdTimeFunctions.isoTime });
 const url = process.env.DATABASE_URL;
@@ -86,7 +87,7 @@ const jobs: Job[] = [
     },
   },
   {
-    // Slack + outbound webhooks for activity (cursor = last delivered activity's (created_at, id))
+    // Slack / Teams / Discord / webhook connections for activity (cursor = last delivered activity's (created_at, id))
     name: "integrations",
     everyMs: 30_000,
     lock: 910005,
@@ -94,12 +95,21 @@ const jobs: Job[] = [
       const cfg = (await platform(sql as never, true)).settings.integrations;
       const [st] = await sql<{ lastStats: { cursor?: { at: string; id: string } } }[]>`SELECT last_stats FROM job_runs WHERE name = 'integrations'`;
       const cursor = st?.lastStats?.cursor ?? null;
-      const active = cfg.slackEnabled || cfg.webhooks.some((w) => w.enabled);
+      const active = cfg.connections.some((c) => c.enabled);
       const events = await pendingEvents(sql as never, cursor);
       let delivered = 0, failed = 0;
       if (active) for (const e of events) for (const r of await deliver(sql as never, e)) r.ok ? delivered++ : failed++;
       const last = events.at(-1);
       return { events: events.length, delivered, failed, cursor: (last ? { at: last.cursorAt ?? last.at, id: last.id } : cursor ?? { at: new Date().toISOString(), id: "" }) as never };
+    },
+  },
+  {
+    // email new assign / mention / comment notifications (outbox on notifications.email_state)
+    name: "notification-emails",
+    everyMs: 20_000,
+    lock: 910006,
+    async run() {
+      return sendNotificationEmails(sql as never);
     },
   },
   {

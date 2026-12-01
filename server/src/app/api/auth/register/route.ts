@@ -6,7 +6,7 @@ import { clientIp, createSession, hashPassword, rateLimit, setSessionCookie } fr
 import { conflict, forbidden } from "@/lib/errors";
 import { Email, Name, Password } from "@/lib/schemas";
 import { issueToken } from "@/lib/tokens";
-import { sendMail, appUrl } from "@/lib/mailer";
+import { sendTemplate, appUrl } from "@/lib/mailer";
 import { audit } from "@/lib/audit";
 
 const Body = z.object({ name: Name, email: Email, password: Password });
@@ -35,7 +35,7 @@ export const POST = route(async (req: NextRequest) => {
     const s = await createSession(t, u.id, req);
     return { userId: u.id, token, s };
   });
-  await sendMail({ to: v.email, subject: "Confirm your email address", text: `Hi ${v.name}, welcome! Please confirm this is your email address.`, linkLabel: "Confirm email", link: `${appUrl()}/#verify?token=${out.token}` });
+  await sendTemplate("auth.verify_email", v.email, { name: v.name, link: `${appUrl()}/#verify?token=${out.token}` });
   const res = json({ user: { id: out.userId, name: v.name, email: v.email }, verificationRequired: true }, 201);
   setSessionCookie(res, out.s.token, out.s.expires);
   return res;

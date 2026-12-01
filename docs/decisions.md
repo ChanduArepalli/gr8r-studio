@@ -38,9 +38,15 @@ Each entry: the decision, why, and what it costs. Add new entries at the bottom.
 
 16. **Integrations are driven by the activity feed with a cursor.** Delivery is at-least-once per attempt cycle, idempotent via `X-Delivery`, and never includes private projects. The cursor is full-precision text (see changelog 2026-11-29).
 
+17. **Email is routed per module across admin-managed providers.** Transactional mail (sign-in, security, invitations) and bulk notifications can use different senders or reputations, each with a fallback. Templates are stored as overrides of built-in defaults, so upgrades can ship new defaults without overwriting edits, and "reset" is lossless.
+
+18. **Notification emails go through an outbox** (`notifications.email_state`, drained by the worker) rather than being sent inline. They are only sent after commit, never block a request, and survive SMTP outages, which show up as `failed` in the log.
+
+19. **PATCH schemas never carry defaults** (`patchOf()`), because zod v4's `.partial()` keeps them and silently overwrote unsent fields.
+
 ## Known limitations
 
-- **Email** needs an SMTP server or webhook set by a super admin (Platform → Email); until then, links are only logged.
+- **Email** needs at least one provider added by a super admin (Platform → Email → Providers); until then, emails are only logged. Notification emails are not retried once a send has failed (the failure is visible in the delivery log).
 - **Switching storage drivers** applies to new uploads; existing files must be copied across (DEPLOY.md).
 - **Real-time** is a signal plus a full state reload (fine for typical workspaces; very large workspaces would want delta payloads).
 - **SAML:** a full sign-in with a real identity provider hasn't been tested; unsigned or forged responses are tested and rejected.

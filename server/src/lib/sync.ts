@@ -8,8 +8,7 @@ import type { Tx } from "./db";
 import type { Ctx } from "./access";
 import { ApiError } from "./errors";
 import * as d from "./domain";
-import { sendMail, appUrl } from "./mailer";
-import { branding } from "./platform";
+import { sendTemplate, appUrl } from "./mailer";
 
 const COLLECTIONS = ["teams", "members", "projects", "tasks", "comments", "files", "events", "savedViews", "activity", "notifs", "sessions"] as const;
 const SCALARS = ["ws", "plan", "projOrder", "recentSearches", "tfa", "notifPrefs", "prefs"] as const;
@@ -76,8 +75,8 @@ export async function applySync(t: Tx, ctx: Ctx, ops: SyncOp[]): Promise<Result>
               const email = String(v.email).toLowerCase();
               const link = `${appUrl()}/#accept-invite?token=${r.inviteToken}`;
               res.invites.push({ id: r.id, email, link });
-              const b = await branding();
-              await sendMail({ to: email, subject: `${ctx.user.name} invited you to ${b.productName}`, text: `${ctx.user.name} invited you to collaborate in ${b.productName}.`, linkLabel: "Accept invitation", link });
+              const [w] = await t<{ name: string }[]>`SELECT name FROM workspaces WHERE id = ${ctx.workspaceId}`;
+              await sendTemplate("invitations.member_invite", email, { inviterName: ctx.user.name, workspaceName: w.name, role: String(v.role ?? "Member"), link }, { workspaceId: ctx.workspaceId });
             }
             return;
           }

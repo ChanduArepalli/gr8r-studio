@@ -1,11 +1,13 @@
 /**
- * Outbound integrations configured by super admins: Slack (incoming webhook) and generic webhooks.
+ * Outbound integrations configured by super admins as a list of connections
+ * (Admin console → Platform → Integrations): Slack, Microsoft Teams, Discord (incoming webhooks)
+ * and generic JSON webhooks. Each connection picks its events and, optionally, the workspaces it covers.
  * Events are derived from the activity feed by the worker (scripts/worker.ts → "integrations" job).
  * Webhook requests are signed: X-Signature: sha256=<hex HMAC of the raw body with the webhook secret>.
  */
 import { createHmac } from "node:crypto";
 import type { Db } from "./db";
-import { platform, secret, branding } from "./platform";
+import { platform, secret, branding, type Connection } from "./platform";
 
 export type OutEvent = {
   id: string;            // activity id (idempotency key for receivers)
@@ -54,29 +56,70 @@ async function post(db: Db, target: string, event: string, url: string, body: st
   return { ok: !error, status, error };
 }
 
-export async function deliver(db: Db, e: OutEvent, only?: string) {
-  const p = await platform(db);
-  const cfg = p.settings.integrations;
-  const results: { target: string; ok: boolean; status: number | null; error: string | null }[] = [];
-  const brand = await branding();
+const plain = (e: OutEvent) => {
+  const what = e.task ? `${e.task.key} ${e.task.title}` : e.project ? e.project.name : "";
+  return `${e.actor.name ?? "Someone"} ${e.summary}${what ? ` ${what}` : ""}`;
+};
 
-  if ((!only || only === "slack") && (only === "slack" || (cfg.slackEnabled && matches(cfg.slackEvents, e.event)))) {
-    const url = await secret("integrations", "slackWebhookUrl");
-    if (url) {
+/** Builds the request for one connection, or an error message when it isn't fully configured. */
+async function requestFor(c: Connection, e: OutEvent, productName: string, color: string) {
+  const url = c.type === "webhook" ? c.url : await secret("integrations", `conn:${c.id}:url`);
+  if (!url) return { error: `${c.name}: ${c.type === "webhook" ? "endpoint URL" : "incoming webhook URL"} is not set` };
+  const where = `${e.project && e.task ? ` in ${e.project.name}` : ""} · ${e.workspace.name}`;
+  switch (c.type) {
+    case "slack": {
       const link = e.task ? `<${e.task.url}|${e.task.key} ${e.task.title}>` : e.project ? `*${e.project.name}*` : "";
       const text = `*${e.actor.name ?? "Someone"}* ${e.summary}${link ? ` ${link}` : ""}${e.project && e.task ? ` in *${e.project.name}*` : ""} · _${e.workspace.name}_`;
-      results.push({ target: "slack", ...(await post(db, "slack", e.event, url, JSON.stringify({ text, username: brand.productName }), {})) });
-    } else if (only === "slack") results.push({ target: "slack", ok: false, status: null, error: "Slack webhook URL is not set" });
+      return { url, body: JSON.stringify({ text, username: productName }), headers: {} };
+    }
+    case "teams": {
+      const body = {
+        "@type": "MessageCard", "@context": "https://schema.org/extensions", themeColor: color.replace("#", ""), summary: plain(e),
+        title: e.task ? `${e.task.key} · ${e.task.title}` : (e.project?.name ?? productName),
+        text: `**${e.actor.name ?? "Someone"}** ${e.summary}${where}`,
+        ...(e.task ? { potentialAction: [{ "@type": "OpenUri", name: "Open task", targets: [{ os: "default", uri: e.task.url }] }] } : {}),
+      };
+      return { url, body: JSON.stringify(body), headers: {} };
+    }
+    case "discord": {
+      const body = {
+        username: productName,
+        embeds: [{
+          title: e.task ? `${e.task.key} · ${e.task.title}`.slice(0, 256) : (e.project?.name ?? productName),
+          url: e.task?.url || undefined, description: `**${e.actor.name ?? "Someone"}** ${e.summary}${where}`.slice(0, 4000),
+          color: parseInt(color.replace("#", ""), 16) || 0x4f46e5, timestamp: e.at,
+        }],
+        allowed_mentions: { parse: [] },
+      };
+      return { url, body: JSON.stringify(body), headers: {} };
+    }
+    case "webhook": {
+      const { cursorAt: _c, ...payload } = e;
+      const body = JSON.stringify({ ...payload, source: productName });
+      const sec = await secret("integrations", `conn:${c.id}:secret`);
+      const headers: Record<string, string> = { "x-event": e.event, "x-delivery": e.id, "user-agent": `${productName.replace(/[^\w.-]/g, "")}-Webhooks/1.0` };
+      if (sec) headers["x-signature"] = "sha256=" + createHmac("sha256", sec).update(body).digest("hex");
+      return { url, body, headers };
+    }
   }
+}
 
-  for (const w of cfg.webhooks) {
-    if (only ? only !== w.id : !(w.enabled && matches(w.events, e.event))) continue;
-    const { cursorAt: _c, ...payload } = e;
-    const body = JSON.stringify({ ...payload, source: brand.productName });
-    const sec = await secret("integrations", `webhook:${w.id}`);
-    const headers: Record<string, string> = { "x-event": e.event, "x-delivery": e.id, "user-agent": `${brand.productName.replace(/[^\w.-]/g, "")}-Webhooks/1.0` };
-    if (sec) headers["x-signature"] = "sha256=" + createHmac("sha256", sec).update(body).digest("hex");
-    results.push({ target: w.id, ...(await post(db, w.id, e.event, w.url, body, headers)) });
+export const connectionWants = (c: Connection, e: OutEvent) =>
+  c.enabled && matches(c.events, e.event) && (!c.workspaces.length || c.workspaces.includes(e.workspace.id));
+
+/** Delivers an event to every matching connection, or only to `only` (a connection id; used by "Send test"). */
+export async function deliver(db: Db, e: OutEvent, only?: string) {
+  const p = await platform(db);
+  const results: { target: string; ok: boolean; status: number | null; error: string | null }[] = [];
+  const brand = await branding();
+  for (const c of p.settings.integrations.connections) {
+    if (only ? only !== c.id : !connectionWants(c, e)) continue;
+    const r = await requestFor(c, e, brand.productName, brand.primaryColor);
+    if ("error" in r) {
+      results.push({ target: c.id, ok: false, status: null, error: r.error ?? "not configured" });
+      continue;
+    }
+    results.push({ target: c.id, ...(await post(db, c.id, e.event, r.url, r.body, r.headers)) });
   }
   return results;
 }

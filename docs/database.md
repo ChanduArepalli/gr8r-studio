@@ -8,12 +8,13 @@ Migrations live in `server/db/migrations/`. They are plain SQL, applied in filen
 
 Migrations are **forward-only**: never edit an applied file; add a new one.
 
-| File                 | Contents                                                              |
-| -------------------- | --------------------------------------------------------------------- |
-| `000_extensions.sql` | `pgcrypto` (random ids)                                               |
-| `001_init.sql`       | core schema                                                           |
-| `002_enterprise.sql` | audit, 2FA, SSO, SCIM, policies, jobs                                 |
-| `003_platform.sql`   | super admins, platform settings, brand assets, integration deliveries |
+| File                         | Contents                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------- |
+| `000_extensions.sql`         | `pgcrypto` (random ids)                                                                     |
+| `001_init.sql`               | core schema                                                                                 |
+| `002_enterprise.sql`         | audit, 2FA, SSO, SCIM, policies, jobs                                                       |
+| `003_platform.sql`           | super admins, platform settings, brand assets, integration deliveries                       |
+| `004_email_integrations.sql` | email providers, routes, templates, log; notification email outbox; integration connections |
 
 ## Conventions
 
@@ -80,4 +81,15 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `users` +                | `is_super_admin`: platform-wide administration. Bootstrap: first account, or `SUPERADMIN_EMAILS`. The last super admin can't be removed                                |
 | `platform_settings`      | one row per group (`branding`, `email`, `storage`, `integrations`, `general`): `value` jsonb (validated by zod), `secrets` jsonb of AES-256-GCM ciphertexts, `version` |
 | `platform_assets`        | `logo`, `logo_dark`, `icon`, `favicon` as bytea (max 1 MB), mime type, sha256 (used as ETag/cache key)                                                                 |
-| `integration_deliveries` | Slack/webhook delivery log: target, event, HTTP status, error, duration                                                                                                |
+| `integration_deliveries` | connection delivery log: target (connection id), event, HTTP status, error, duration                                                                                   |
+
+## Email tables (004)
+
+| Table / change      | Notes                                                                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `email_providers`   | SMTP or webhook; `config` jsonb, `secrets` jsonb (encrypted `password` / `token`), `enabled`, one `is_default`, last test                                                 |
+| `email_routes`      | `module` (auth, security, invitations, notifications, system) → `provider_id` (NULL = default) and `fallback_id`                                                          |
+| `email_templates`   | admin overrides of built-in templates by key: subject, html, text, enabled, version                                                                                       |
+| `email_log`         | every send: template, module, provider, recipient, subject, status, failover, error, message id                                                                           |
+| `notifications` +   | `email_state` (NULL = pending, `sent`, `skipped`, `failed`): outbox for the `notification-emails` job                                                                     |
+| `platform_settings` | `integrations.value.connections[]` (Slack/Teams/Discord/webhook); secrets `conn:<id>:url` / `conn:<id>:secret`; the `email` group is retired (moved to `email_providers`) |

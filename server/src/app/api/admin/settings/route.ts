@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { patchOf } from "@/lib/schemas";
 import { z } from "zod";
 import { sql } from "@/lib/db";
 import { body, json, route } from "@/lib/http";
@@ -15,7 +16,7 @@ export const GET = route(async (req: NextRequest) => {
 
 /** Security (owner/admin) and retention (owner) policies. */
 export const PATCH = route(async (req: NextRequest) => {
-  const v = await body(req, z.object({ security: SecurityPolicy.partial().optional(), retention: RetentionPolicy.partial().optional() }));
+  const v = await body(req, z.object({ security: patchOf(SecurityPolicy).optional(), retention: patchOf(RetentionPolicy).optional() }));
   return json(await withCtx(req, async (t, ctx) => {
     const cur = await getPolicies(t, ctx.workspaceId);
     if (v.retention && ctx.role !== "owner") throw forbidden("Only the owner can change data retention");

@@ -6,6 +6,7 @@ import { rateLimit, requireAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/errors";
 import { decryptSecret, newRecoveryCodes, verifyTotp } from "@/lib/totp";
 import { audit } from "@/lib/audit";
+import { securityAlert } from "@/lib/security-mail";
 
 /** Confirms enrollment with a first code. Returns 10 one-time recovery codes (shown once). */
 export const POST = route(async (req: NextRequest) => {
@@ -25,5 +26,6 @@ export const POST = route(async (req: NextRequest) => {
     await audit(t, { actor: { id: a.user.id, email: a.user.email }, action: "user.2fa_enabled", targetType: "user", targetId: a.user.id });
     return rc.codes;
   });
+  void securityAlert("security.two_factor_changed", a.user.id, { action: "turned on" });
   return json({ enabled: true, recoveryCodes: codes });
 });
