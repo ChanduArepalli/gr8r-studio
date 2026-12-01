@@ -59,6 +59,10 @@ Create the first account at `https://$DOMAIN/#signup` (temporarily set `SIGNUP_M
 
 ## Cloudflare Tunnel (no open ports)
 
+**Quickest path:** on the server, clone the `production` branch and run `./deploy.sh install`. It asks for the hostname, the tunnel token and your email, generates every secret into `.env`, and then builds, starts and checks the stack. Afterwards use `./deploy.sh update`, `status`, `backup`, `logs`, `close-signup` and `stop`.
+
+The manual steps are:
+
 Cloudflare terminates HTTPS and the server connects out to Cloudflare, so it needs no public IP and no inbound ports.
 
 1. Cloudflare Zero Trust → Networks → Tunnels → **Create a tunnel** (Cloudflared) → copy the token.
