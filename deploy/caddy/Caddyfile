@@ -1,8 +1,13 @@
 # Edge proxy. DOMAIN=projects.example.com gets a Let's Encrypt certificate automatically
-# (ports 80/443 must be reachable). DOMAIN=localhost uses Caddy's internal CA; DOMAIN=:80 serves plain HTTP (local only).
+# (ports 80/443 must be reachable). DOMAIN=localhost uses Caddy's internal CA; DOMAIN=:80 serves plain HTTP:
+# local use, or behind a Cloudflare Tunnel (cloudflared → http://caddy:80, Cloudflare terminates HTTPS).
 {
 	servers {
+		# Proxies on private addresses (cloudflared, a load balancer) are trusted to report the visitor's IP.
+		# Cf-Connecting-IP is set by Cloudflare and can't be forged through it; requests from anywhere
+		# else get their real remote address, whatever headers they send.
 		trusted_proxies static private_ranges
+		client_ip_headers Cf-Connecting-IP X-Forwarded-For
 	}
 }
 
@@ -39,7 +44,9 @@
 			lb_retries 2
 			fail_duration 30s
 			flush_interval -1
-			header_up X-Real-IP {remote_host}
+			# one trustworthy client address for rate limits, sessions and the audit log
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Real-IP {client_ip}
 		}
 	}
 

@@ -2,6 +2,13 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Cloudflare Tunnel deployment
+
+- **`compose.yaml`:** a new optional `cloudflared` service (profile `tunnel`, token from `CLOUDFLARE_TUNNEL_TOKEN`). `PUBLISH_IP` lets Caddy's ports bind to `127.0.0.1`.
+- **`deploy/caddy/Caddyfile`:** the client IP comes from `Cf-Connecting-IP`, trusted only from private-network proxies. `X-Forwarded-For` / `X-Real-IP` are then set to that single address, so per-IP limits and audit IPs can't be spoofed.
+- **`.env.example` and DEPLOY.md:** tunnel settings and steps.
+- **Checked:** `docker compose config` with and without the tunnel profile. The live-updates heartbeat (25 s) is within Cloudflare's 100 s idle timeout.
+
 ## 2026-12-01 — Telegram notifications (personal and group/channel)
 
 Requested: include Telegram as a notification channel. The choice was both personal notifications and group/channel posts.

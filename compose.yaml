@@ -12,6 +12,7 @@
 #   db       PostgreSQL 19          redis   Redis 8 (rate limits, real-time fan-out)
 #   backup   nightly pg_dump into a VM folder
 #   minio    optional self-hosted S3 (profile "minio")
+#   cloudflared  optional Cloudflare Tunnel (profile "tunnel"): public HTTPS with no open ports
 #
 # Media storage: STORAGE_DRIVER=local stores uploads in MEDIA_DIR on the VM (bind-mounted into every
 # api/worker replica); STORAGE_DRIVER=s3 uses AWS S3 / MinIO / R2 / Wasabi instead.
@@ -65,10 +66,10 @@ services:
     depends_on:
       web: { condition: service_healthy }
       api: { condition: service_healthy }
-    ports:
-      - '${HTTP_PORT:-80}:80'
-      - '${HTTPS_PORT:-443}:443'
-      - '${HTTPS_PORT:-443}:443/udp'
+    ports: # PUBLISH_IP=127.0.0.1 keeps them local (e.g. behind a Cloudflare Tunnel)
+      - '${PUBLISH_IP:-0.0.0.0}:${HTTP_PORT:-80}:80'
+      - '${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443'
+      - '${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443/udp'
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN, e.g. projects.example.com (or "localhost")}
     volumes:
@@ -235,6 +236,21 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-change-me-minio}
       S3_BUCKET: ${S3_BUCKET:-gr8r-media}
     networks: [backend]
+
+  # Cloudflare Tunnel: an outbound-only connection to Cloudflare, which serves https://$PUBLIC_HOSTNAME.
+  # In Cloudflare Zero Trust → Networks → Tunnels, route the public hostname to http://caddy:80.
+  #   docker compose --profile tunnel up -d
+  cloudflared:
+    <<: *hardening
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-latest}
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:20241 run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    read_only: true
+    depends_on:
+      caddy: { condition: service_started }
+    networks: [edge]
 
 networks:
   edge: {}

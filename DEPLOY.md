@@ -57,6 +57,17 @@ curl -s https://$DOMAIN/api/ready    # {"ok":true,"checks":{...}}
 
 Create the first account at `https://$DOMAIN/#signup` (temporarily set `SIGNUP_MODE=open`, then switch it back to `invite`), or seed the demo with `SEED_DEMO=true`.
 
+## Cloudflare Tunnel (no open ports)
+
+Cloudflare terminates HTTPS and the server connects out to Cloudflare, so it needs no public IP and no inbound ports.
+
+1. Cloudflare Zero Trust → Networks → Tunnels → **Create a tunnel** (Cloudflared) → copy the token.
+2. In the tunnel, add a **public hostname** (e.g. `portal.avengers.com`) → service `HTTP` → URL `caddy:80`.
+3. In `.env`: `DOMAIN=:80`, `APP_URL=https://portal.avengers.com`, `PUBLISH_IP=127.0.0.1`, `CLOUDFLARE_TUNNEL_TOKEN=<token>`.
+4. `docker compose --profile tunnel up -d --build`
+
+Caddy takes the visitor's IP from `Cf-Connecting-IP` (only from the private-network tunnel), so rate limits and audit logs see real users. Cloudflare's free plan limits uploads to 100 MB; keep `MAX_UPLOAD_MB` at or below it.
+
 ## Media storage: VM folder or S3
 
 |                  | `STORAGE_DRIVER=local`                                                                    | `STORAGE_DRIVER=s3`                                           |
