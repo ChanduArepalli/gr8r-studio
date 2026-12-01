@@ -28,8 +28,9 @@ Everything runs in Docker on one or more Linux VMs. The stack is one `docker com
 
 ```bash
 sudo mkdir -p /srv/gr8r/{postgres,media,backups,minio}
-sudo chown -R 1000:1000 /srv/gr8r/media     # the API runs as uid 1000 ("node")
 sudo chmod 750 /srv/gr8r/*
+sudo chown -R 1000:1000 /srv/gr8r/media     # the API runs as uid 1000 ("node")
+sudo chown -R 70:70 /srv/gr8r/postgres && sudo chmod 700 /srv/gr8r/postgres   # postgres runs as uid 70
 ```
 
 ## 2. Configure

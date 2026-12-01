@@ -2,6 +2,11 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Fix: database container unhealthy on a Linux server
+
+- **Cause:** `/srv/gr8r/postgres` was created owned by root with mode 750 (by `deploy.sh` and the DEPLOY.md steps). Postgres runs as uid 70 inside the container, couldn't enter the folder, and never initialised, so `db` stayed unhealthy. Docker Desktop on macOS hides this, so the local deploy worked.
+- **Fix:** `deploy.sh` (and DEPLOY.md) now give the folder to uid 70 with mode 700.
+
 ## 2026-12-01 — Fix: "pull access denied for gr8r/api" on first deploy
 
 - **Cause:** Compose tried to pull the app images (`gr8r/api`, `gr8r/web`) from Docker Hub instead of building them; they exist only when built from this repo.

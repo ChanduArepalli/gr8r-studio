@@ -130,6 +130,8 @@ make_dirs() {
   done
   d=$(env_get MEDIA_DIR)
   if [[ -n $d ]]; then $SUDO chown -R 1000:1000 "$d"; fi   # the API runs as uid 1000
+  d=$(env_get PGDATA_DIR)
+  if [[ -n $d ]]; then $SUDO chown -R 70:70 "$d"; $SUDO chmod 700 "$d"; fi   # postgres (alpine) runs as uid 70
 }
 
 preflight() {
