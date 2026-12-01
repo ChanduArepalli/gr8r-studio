@@ -43,7 +43,7 @@ export const StorageSchema = z.object({
 });
 export const STORAGE_SECRETS = ["s3SecretAccessKey"] as const;
 
-export const CONNECTION_TYPES = ["slack", "teams", "discord", "webhook"] as const;
+export const CONNECTION_TYPES = ["slack", "teams", "discord", "telegram", "webhook"] as const;
 export const Connection = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
   type: z.enum(CONNECTION_TYPES),
@@ -52,9 +52,18 @@ export const Connection = z.object({
   events: z.array(z.string().max(40)).min(1).max(30).default(["*"]),
   workspaces: z.array(z.string().max(40)).max(200).default([]), // empty = all workspaces
   url: z.union([z.string().url(), z.literal("")]).default(""),  // webhook endpoint (signing secret is separate); chat URLs are secrets
+  chatId: z.union([z.string().regex(/^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/, "Use a numeric chat ID (e.g. -1001234567890) or @channelname"), z.literal("")]).default(""), // telegram
+  threadId: z.union([z.string().regex(/^\d{1,12}$/), z.literal("")]).default(""), // telegram forum topic
 });
 export type Connection = z.infer<typeof Connection>;
+/** One Telegram bot for the platform: personal notifications and Telegram group/channel connections. */
+export const TelegramBot = z.object({
+  enabled: z.boolean().default(false),            // personal notifications (users can link their Telegram)
+  username: z.string().max(64).default(""),       // filled from getMe by "Test bot"
+  apiUrl: z.union([z.string().url(), z.literal("")]).default(""), // self-hosted Bot API server; blank = https://api.telegram.org
+});
 export const IntegrationsSchema = z.object({
+  telegram: TelegramBot.default(TelegramBot.parse({})),
   connections: z.array(Connection).max(50).default([]).refine((l) => new Set(l.map((c) => c.id)).size === l.length, "Connection ids must be unique"),
 });
 /** Per-connection secrets: conn:<id>:url (Slack/Teams/Discord incoming-webhook URL) and conn:<id>:secret (HMAC signing secret). */
@@ -70,7 +79,7 @@ export const SCHEMAS = { branding: BrandingSchema, storage: StorageSchema, integ
 export type Key = keyof typeof SCHEMAS;
 export type Settings = { [K in Key]: z.infer<(typeof SCHEMAS)[K]> };
 export const SECRET_KEYS: Record<Key, readonly string[]> = {
-  branding: [], storage: STORAGE_SECRETS, integrations: [], general: [],
+  branding: [], storage: STORAGE_SECRETS, integrations: ["telegramBotToken"], general: [],
 };
 
 /* ------------------------------------------------------------------ cache */
@@ -146,7 +155,7 @@ export async function saveSettings(db: Db, key: Key, patch: Record<string, unkno
   }
   if (key === "integrations") {
     const ids = new Set((value as Settings["integrations"]).connections.map((c) => c.id));
-    for (const name of Object.keys(secrets)) if (!ids.has(name.split(":")[1])) delete secrets[name];
+    for (const name of Object.keys(secrets)) if (name.startsWith("conn:") && !ids.has(name.split(":")[1])) delete secrets[name];
   }
   await db`
     INSERT INTO platform_settings (key, value, secrets, version, updated_by, updated_at)

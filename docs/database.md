@@ -15,6 +15,7 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `002_enterprise.sql`         | audit, 2FA, SSO, SCIM, policies, jobs                                                       |
 | `003_platform.sql`           | super admins, platform settings, brand assets, integration deliveries                       |
 | `004_email_integrations.sql` | email providers, routes, templates, log; notification email outbox; integration connections |
+| `005_telegram.sql`           | Telegram account links, one-time link codes, Telegram delivery state                        |
 
 ## Conventions
 
@@ -82,6 +83,15 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `platform_settings`      | one row per group (`branding`, `email`, `storage`, `integrations`, `general`): `value` jsonb (validated by zod), `secrets` jsonb of AES-256-GCM ciphertexts, `version` |
 | `platform_assets`        | `logo`, `logo_dark`, `icon`, `favicon` as bytea (max 1 MB), mime type, sha256 (used as ETag/cache key)                                                                 |
 | `integration_deliveries` | connection delivery log: target (connection id), event, HTTP status, error, duration                                                                                   |
+
+## Telegram tables (005)
+
+| Table / change        | Notes                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| `telegram_links`      | `user_id` → private `chat_id` (unique), username, first name, linked at, last send error |
+| `telegram_link_codes` | sha256 of one-time `/start` codes, owner, expiry (15 minutes)                            |
+| `notifications` +     | `telegram_state`: Telegram outbox next to `email_state`                                  |
+| `platform_settings`   | `integrations.value.telegram` (enabled, username, apiUrl); secret `telegramBotToken`     |
 
 ## Email tables (004)
 

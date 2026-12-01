@@ -535,6 +535,7 @@ const CONN_TYPES: Record<string, { label: string; urlLabel: string; hint: string
   slack: { label: "Slack", urlLabel: "Incoming webhook URL", hint: "Slack → Apps → Incoming Webhooks → Add to channel." },
   teams: { label: "Microsoft Teams", urlLabel: "Incoming webhook URL", hint: "Teams channel → Workflows (or Connectors) → Incoming webhook." },
   discord: { label: "Discord", urlLabel: "Webhook URL", hint: "Discord channel → Edit → Integrations → Webhooks." },
+  telegram: { label: "Telegram", urlLabel: "", hint: "Posts through the platform's Telegram bot (set up above). Add the bot to the group or channel (as an admin for channels), then send /chatid there to get the chat ID." },
   webhook: { label: "Webhook (JSON)", urlLabel: "Endpoint URL", hint: "JSON POST per event, signed with X-Signature: sha256=HMAC(secret, body); X-Delivery is an idempotency id." },
 };
 
@@ -550,7 +551,20 @@ export function Integrations({ say }: { say: Say }) {
   const doSave = async () => {
     const sec: Any = {};
     for (const [k, s] of Object.entries(secrets)) if (s) sec[k] = s;
-    if (await save({ connections: conns }, sec)) setSecrets({});
+    if (await save({ telegram: v.telegram, connections: conns }, sec)) {
+      setSecrets({});
+      if (sec.telegramBotToken) testBot(true);
+    }
+  };
+  const tgSet = (k: string, val: unknown) => setV({ ...v, telegram: { ...v.telegram, [k]: val } });
+  const testBot = async (quiet = false) => {
+    try {
+      const r = await call<Any>("/api/platform/telegram/test", { method: "POST", json: {} });
+      if (r.ok) {
+        setV((cur: Any) => ({ ...cur, telegram: { ...cur.telegram, username: r.username } }));
+        say(`Connected to @${r.username}${r.webhookRemoved ? " (removed an old webhook so the portal can receive messages)" : ""}`);
+      } else say(`Telegram: ${r.error}`, true);
+    } catch (e) { if (!quiet) say(msg(e), true); }
   };
   const test = async (id: string) => {
     try {
@@ -560,13 +574,31 @@ export function Integrations({ say }: { say: Say }) {
   };
   const add = () => {
     const id = `${adding}-${Math.random().toString(36).slice(2, 7)}`;
-    setV({ ...v, connections: [...conns, { id, type: adding, name: CONN_TYPES[adding].label, enabled: true, events: adding === "webhook" ? ["*"] : ["task.completed", "project.created", "comment.created"], workspaces: [], url: "" }] });
+    setV({ ...v, connections: [...conns, { id, type: adding, name: CONN_TYPES[adding].label, enabled: true, events: adding === "webhook" ? ["*"] : ["task.completed", "project.created", "comment.created"], workspaces: [], url: "", chatId: "", threadId: "" }] });
   };
   const evToggle = (list: string[], e: string) => (list.includes(e) ? list.filter((x) => x !== e) : [...list.filter((x) => x !== "*"), e]);
   return (
     <>
       <h1>Integrations</h1>
       <p className="sub">Send activity to chat tools and other systems. Add as many connections as you need, each with its own events and workspaces. Private projects are never broadcast; URLs and signing secrets are stored encrypted.</p>
+      <div className="card">
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+          <h2 style={{ margin: 0 }}>Telegram bot</h2>
+          {v.telegram.username && <span className="pill ok">@{v.telegram.username}</span>}
+        </div>
+        <p className="sub" style={{ marginTop: 0 }}>One bot for the whole platform. It sends people their own notifications (each user connects Telegram in Settings → Notifications) and posts to Telegram groups or channels you add below. Create it with <b>@BotFather</b> (<code>/newbot</code>) and paste the token here. Messages to the bot are fetched by the worker, so no public URL is needed.</p>
+        <div className="grid2">
+          <Secret label="Bot token" has={!!v.hasTelegramBotToken} value={secrets.telegramBotToken ?? ""} onChange={(s) => setSecrets({ ...secrets, telegramBotToken: s })} />
+          <Field label="Bot API server (optional)" hint="Blank = api.telegram.org. Only for a self-hosted Telegram Bot API server.">
+            <input value={v.telegram.apiUrl} onChange={(e) => tgSet("apiUrl", e.target.value)} placeholder="https://api.telegram.org" />
+          </Field>
+        </div>
+        <div className="row" style={{ marginTop: 10 }}>
+          <label className="toggle" style={{ margin: 0 }}><input type="checkbox" checked={v.telegram.enabled} onChange={(e) => tgSet("enabled", e.target.checked)} /> Let people get their notifications on Telegram</label>
+          <span style={{ flex: 1 }} />
+          <button className="btn" onClick={() => testBot()} disabled={!v.hasTelegramBotToken}>Test bot</button>
+        </div>
+      </div>
       <div className="card row">
         <select value={adding} onChange={(e) => setAdding(e.target.value)} style={{ maxWidth: 220 }}>
           {Object.entries(CONN_TYPES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
@@ -589,7 +621,10 @@ export function Integrations({ say }: { say: Say }) {
             <p className="sub" style={{ marginTop: 0 }}>{T.hint}</p>
             <div className="grid2">
               <Field label="Name"><input value={c.name} onChange={(e) => setConn(i, "name", e.target.value)} /></Field>
-              {c.type === "webhook"
+              {c.type === "telegram" ? (<>
+                <Field label="Chat ID" hint="e.g. -1001234567890 or @yourchannel"><input value={c.chatId} onChange={(e) => setConn(i, "chatId", e.target.value.trim())} /></Field>
+                <Field label="Topic ID (optional)" hint="For forum groups: post into one topic."><input value={c.threadId} onChange={(e) => setConn(i, "threadId", e.target.value.trim())} /></Field>
+              </>) : c.type === "webhook"
                 ? <Field label={T.urlLabel}><input value={c.url} onChange={(e) => setConn(i, "url", e.target.value)} placeholder="https://" /></Field>
                 : <Secret label={T.urlLabel} has={!!v[`hasUrl:${c.id}`]} value={secrets[urlKey] ?? ""} onChange={(s) => setSecrets({ ...secrets, [urlKey]: s })} />}
               {c.type === "webhook" && <Secret label="Signing secret" has={!!v[`hasSecret:${c.id}`]} value={secrets[secKey] ?? ""} onChange={(s) => setSecrets({ ...secrets, [secKey]: s })} />}

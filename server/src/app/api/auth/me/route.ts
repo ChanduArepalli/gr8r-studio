@@ -62,7 +62,8 @@ export const DELETE = route(async (req: NextRequest) => {
     await t`DELETE FROM project_members WHERE user_id = ${a.user.id}`;
     for (const q of [t`DELETE FROM sessions WHERE user_id = ${a.user.id}`, t`DELETE FROM identities WHERE user_id = ${a.user.id}`,
       t`DELETE FROM auth_tokens WHERE user_id = ${a.user.id}`, t`DELETE FROM favorites WHERE user_id = ${a.user.id}`,
-      t`DELETE FROM saved_views WHERE user_id = ${a.user.id}`, t`DELETE FROM notifications WHERE user_id = ${a.user.id}`]) await q;
+      t`DELETE FROM saved_views WHERE user_id = ${a.user.id}`, t`DELETE FROM notifications WHERE user_id = ${a.user.id}`,
+      t`DELETE FROM telegram_links WHERE user_id = ${a.user.id}`, t`DELETE FROM telegram_link_codes WHERE user_id = ${a.user.id}`]) await q;
     await t`UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ${a.user.id}`;
     await t`UPDATE users SET name = 'Deleted user', email = ${"deleted+" + a.user.id + "@invalid.gr8r"}, password_hash = NULL, title = '',
               avatar_url = NULL, tz = '—', prefs = '{}', notif_prefs = '{}', recent_searches = '{}', totp_secret_enc = NULL,

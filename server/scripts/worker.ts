@@ -10,7 +10,8 @@ import pino from "pino";
 import { storage } from "../src/lib/storage";
 import { deliver, pendingEvents } from "../src/lib/integrations";
 import { platform } from "../src/lib/platform";
-import { sendNotificationEmails } from "../src/lib/notify-mail";
+import { deliverNotifications } from "../src/lib/notify-mail";
+import { processUpdates } from "../src/lib/telegram-bot";
 
 const log = pino({ base: { service: "gr8r-worker" }, timestamp: pino.stdTimeFunctions.isoTime });
 const url = process.env.DATABASE_URL;
@@ -104,12 +105,22 @@ const jobs: Job[] = [
     },
   },
   {
-    // email new assign / mention / comment notifications (outbox on notifications.email_state)
-    name: "notification-emails",
-    everyMs: 20_000,
+    // email + Telegram delivery of new notifications (outbox: notifications.email_state / telegram_state)
+    name: "notification-delivery",
+    everyMs: 15_000,
     lock: 910006,
     async run() {
-      return sendNotificationEmails(sql as never);
+      return deliverNotifications(sql as never);
+    },
+  },
+  {
+    // Telegram bot: account linking (/start <code>), /stop, /chatid — polled, so no public webhook is needed
+    name: "telegram-updates",
+    everyMs: 5_000,
+    lock: 910007,
+    async run() {
+      const [st] = await sql<{ lastStats: { offset?: number; bot?: string } }[]>`SELECT last_stats FROM job_runs WHERE name = 'telegram-updates'`;
+      return processUpdates(sql as never, st?.lastStats ?? {}) as never;
     },
   },
   {
@@ -172,7 +183,7 @@ async function main() {
   process.on("SIGINT", stop);
   while (!stopping) {
     for (const j of jobs) if (!stopping && (await due(j).catch(() => false))) await runJob(j);
-    for (let i = 0; i < 30 && !stopping; i++) await new Promise((r) => setTimeout(r, 1000));
+    for (let i = 0; i < 5 && !stopping; i++) await new Promise((r) => setTimeout(r, 1000)); // 5 s tick; each job keeps its own interval
   }
   await sql.end({ timeout: 5 });
   process.exit(0);

@@ -136,7 +136,12 @@ Branding, email, storage credentials, integrations and the sign-up policy are ma
   - **Delivery log:** every email with its provider, status and errors.
   - With no provider, emails are only written to the server log.
 - **File storage:** `env` (the `STORAGE_DRIVER` below), a local folder, or S3-compatible. **Test connection** writes, reads and deletes a probe object.
-- **Integrations:** any number of connections: Slack, Microsoft Teams, Discord (incoming webhooks) and outbound JSON webhooks signed with `X-Signature: sha256=HMAC(secret, body)`. Each has its own events and, optionally, specific workspaces.
+- **Telegram:**
+  - Create a bot with @BotFather (`/newbot`), paste its token under Integrations → **Telegram bot**, tick "Let people get their notifications on Telegram", save, then press **Test bot**.
+  - Each user then connects Telegram under Settings → Notifications → Telegram.
+  - To post to a group or channel, add the bot there, send `/chatid` in it, and add a **Telegram** connection with that ID.
+  - The worker polls Telegram, so no public URL or webhook is required.
+- **Integrations:** any number of connections: Slack, Microsoft Teams, Discord, Telegram (through the platform bot) and outbound JSON webhooks signed with `X-Signature: sha256=HMAC(secret, body)`. Each has its own events and, optionally, specific workspaces.
 - **Sign-up & access:** open or invite-only, allowed email domains, announcement banner.
 
 Secrets entered there are encrypted with `ENCRYPTION_KEY` and can't be read back, only replaced. **Back up `ENCRYPTION_KEY`.**

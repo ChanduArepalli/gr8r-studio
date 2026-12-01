@@ -2,6 +2,41 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-01 — Telegram notifications (personal and group/channel)
+
+Requested: include Telegram as a notification channel. The choice was both personal notifications and group/channel posts.
+
+- **One platform bot**, under Admin → Platform → Integrations → Telegram bot:
+  - token from @BotFather, encrypted and write-only (`telegramBotToken`)
+  - an optional self-hosted Bot API server URL
+  - "Let people get their notifications on Telegram"
+  - **Test bot**: runs `getMe`, stores the bot's @username, and removes a stale webhook left by another system
+- **No public URL needed:** the worker polls `getUpdates` (job `telegram-updates`, every 5 s). The offset is kept per bot, so switching bots is safe. The worker loop now ticks every 5 s instead of 30 s; every job keeps its own interval.
+- **Personal notifications:**
+  - **Linking:** a user chooses **Connect Telegram** in Settings → Notifications → Telegram. This opens `t.me/<bot>?start=<code>`, a one-time code valid for 15 minutes; only its hash is stored. Pressing **Start** links the account, and the settings page notices within 3 s.
+  - **Bot commands:** `/stop` unlinks; `/chatid` replies with a group's chat ID and topic ID.
+  - **What's sent:** assignments, @mentions, comments and due-date reminders. Users can switch each off with `tg_assign`, `tg_mention`, `tg_comment` and `tg_due`.
+  - **Message format:** HTML with user text escaped, and an "Open task" button when the app URL is public https.
+  - **Errors** such as "bot was blocked by the user" are shown on the user's settings page.
+- **Delivery:** the worker job `notification-emails` is now `notification-delivery`. It sends email and Telegram independently, using the outbox columns `email_state` and `telegram_state`.
+- **Group/channel connections:** a new **Telegram** connection type alongside Slack, Teams, Discord and webhooks. It has a chat ID (or @channel) and an optional forum topic ID, and posts through the platform bot with per-connection events and workspace scope.
+- **Database (`005_telegram.sql`):**
+  - `telegram_links` (user ↔ chat, username, last error)
+  - `telegram_link_codes` (hashed, expiring)
+  - `notifications.telegram_state`
+  - The pending-delivery index now covers both channels.
+- **Privacy:** personal data export includes the Telegram link; account erasure removes the link and any codes.
+- **API:**
+  - `GET` / `DELETE /api/me/telegram`
+  - `POST /api/me/telegram/link`
+  - `POST /api/platform/telegram/test`
+- **Bug caught in the browser check:** the settings page imported the Telegram actions module before the actions table existed (a circular import), which broke start-up. State and UI now live in `src/features/telegram.js`, and the actions in `src/actions/telegram.js`.
+- **Tests:**
+  - Platform suite: 132 checks (was 104). It runs against a fake Telegram Bot API and covers token checks, linking, invalid and reused codes, `/chatid` with topics, offset handling, delivery and escaping, preferences, the blocked-bot error, group posts, `/stop`, disconnect and encryption at rest.
+  - Core: 86.
+  - Enterprise: 90.
+  - All settings and admin screens were checked in a browser.
+
 ## 2026-12-01 — Toasts move to Sonner (app and admin console)
 
 Requested: update toast notifications with the best package.

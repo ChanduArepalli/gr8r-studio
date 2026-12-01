@@ -69,7 +69,39 @@ async function main() {
   });
   await new Promise<void>((r) => smtp2.listen(2526, "127.0.0.1", r));
   const hooks: { path: string; headers: http.IncomingHttpHeaders; body: string }[] = [];
-  const recv = http.createServer((req, res) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { hooks.push({ path: req.url!, headers: req.headers, body: b }); res.end("ok"); }); });
+  // fake Telegram Bot API under /tg/bot<token>/<method>
+  const TG_TOKEN = "123456789:AAHtestTokenForAvengersPortal_abcdefgh";
+  const tgUpdates: any[] = [];
+  const tgSent: any[] = [];
+  const tg = { webhook: "https://old.example.com/hook", blocked: new Set<number>() };
+  const tgApi = (path: string, body: any) => {
+    const m = path.match(/^\/tg\/bot([^/]+)\/(\w+)$/);
+    if (!m || m[1] !== TG_TOKEN) return [401, { ok: false, error_code: 401, description: "Unauthorized" }];
+    switch (m[2]) {
+      case "getMe": return [200, { ok: true, result: { id: 123456789, is_bot: true, first_name: "Avengers", username: "avengers_bot", can_join_groups: true } }];
+      case "getWebhookInfo": return [200, { ok: true, result: { url: tg.webhook } }];
+      case "deleteWebhook": tg.webhook = ""; return [200, { ok: true, result: true }];
+      case "getUpdates": return [200, { ok: true, result: tgUpdates.filter((u) => u.update_id >= (body.offset ?? 0)) }];
+      case "sendMessage":
+        if (tg.blocked.has(Number(body.chat_id))) return [403, { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }];
+        tgSent.push(body);
+        return [200, { ok: true, result: { message_id: tgSent.length } }];
+      default: return [404, { ok: false, description: "Not Found" }];
+    }
+  };
+  const recv = http.createServer((req, res) => {
+    let b = "";
+    req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      if (req.url!.startsWith("/tg/")) {
+        const [code, out] = tgApi(req.url!, b ? JSON.parse(b) : {});
+        res.writeHead(code as number, { "content-type": "application/json" });
+        return res.end(JSON.stringify(out));
+      }
+      hooks.push({ path: req.url!, headers: req.headers, body: b });
+      res.end("ok");
+    });
+  });
   await new Promise<void>((r) => recv.listen(4460, r));
   const { default: S3rver } = await import("s3rver");
   const s3 = new S3rver({ port: 4570, address: "127.0.0.1", silent: true, directory: `/tmp/s3p-${uniq}`, configureBuckets: [{ name: "brand-media", configs: [] }] });
@@ -78,6 +110,7 @@ async function main() {
 
   const su = await login("hello@gr8rstudio.com");
   const member = await login("john@gr8rstudio.com");
+  const john0 = member;
 
   /* ---------- access */
   ok((await member.req("GET", "/api/platform/settings/branding")).status === 403, "non-super-admins can't read platform settings");
@@ -286,6 +319,87 @@ async function main() {
   ok((await su.req("GET", "/api/platform/overview")).data.deliveries.length > 0, "delivery log visible in overview");
   r = await su.req("PATCH", "/api/platform/settings/integrations", { values: { connections: [{ id: "ops", type: "webhook", name: "Ops bus", url: "http://127.0.0.1:4460/hook", events: ["*"] }] } });
   ok(!(await pg`SELECT secrets FROM platform_settings WHERE key = 'integrations'`)[0].secrets["conn:slack:url"], "removing a connection deletes its stored secrets");
+
+  /* ---------- Telegram: platform bot, personal notifications, group connection */
+  ok((await su.req("POST", "/api/platform/telegram/test", {})).status === 400, "bot test asks for a token first");
+  ok((await su.req("POST", "/api/platform/telegram/test", { token: "not-a-token" })).status === 422, "malformed bot token rejected");
+  r = await su.req("POST", "/api/platform/telegram/test", { token: "123456789:AAHwrongwrongwrongwrongwrongwrongwr", apiUrl: "http://127.0.0.1:4460/tg" });
+  ok(r.status === 502 && /Unauthorized/.test(r.data.error), "wrong bot token reported", r.data);
+  ok((await john0.req("GET", "/api/me/telegram")).data.available === false, "users see Telegram as unavailable until the bot is set up");
+  r = await su.req("PATCH", "/api/platform/settings/integrations", { values: { telegram: { enabled: true, apiUrl: "http://127.0.0.1:4460/tg" } }, secrets: { telegramBotToken: TG_TOKEN } });
+  ok(r.status === 200 && r.data.hasTelegramBotToken && !JSON.stringify(r.data).includes(TG_TOKEN), "bot token saved write-only", r.data);
+  r = await su.req("POST", "/api/platform/telegram/test", {});
+  ok(r.status === 200 && r.data.username === "avengers_bot" && r.data.webhookRemoved === true, "bot test: getMe ok, stale webhook removed for polling", r.data);
+  ok((await su.req("GET", "/api/platform/settings/integrations")).data.telegram.username === "avengers_bot", "bot username stored");
+
+  let st = (await john0.req("GET", "/api/me/telegram")).data;
+  ok(st.available && !st.linked && st.botUsername === "avengers_bot", "user sees Telegram available, not linked", st);
+  r = await john0.req("POST", "/api/me/telegram/link");
+  ok(r.status === 200 && r.data.url.startsWith("https://t.me/avengers_bot?start=") && r.data.expiresInMinutes === 15, "one-time deep link issued", r.data);
+  const code = r.data.url.split("start=")[1];
+  ok(/^[A-Za-z0-9_-]{20,64}$/.test(code) && (await pg`SELECT count(*)::int AS n FROM telegram_link_codes WHERE code_hash = ${code}`)[0].n === 0, "link code stored only as a hash");
+  tgUpdates.push(
+    { update_id: 100, message: { message_id: 1, chat: { id: 555001, type: "private" }, from: { id: 555001, username: "johnc", first_name: "John" }, text: `/start ${code}` } },
+    { update_id: 101, message: { message_id: 2, chat: { id: 555002, type: "private" }, from: { id: 555002 }, text: "/start not-a-real-code" } },
+    { update_id: 102, message: { message_id: 3, message_thread_id: 9, chat: { id: -100777, type: "supergroup", title: "Ops" }, text: "/chatid@avengers_bot" } },
+    { update_id: 103, message: { message_id: 4, chat: { id: 555003, type: "private" }, from: { id: 555003 }, text: `/start ${code}` } },
+  );
+  await runWorker();
+  st = (await john0.req("GET", "/api/me/telegram")).data;
+  ok(st.linked && st.username === "johnc", "/start <code> links the Telegram account", st);
+  const sentTo = (id: number) => tgSent.filter((m) => Number(m.chat_id) === id);
+  ok(sentTo(555001).some((m) => m.text.includes("Connected to <b>Avengers Portal</b> as John Carter")), "bot confirms the connection");
+  ok(sentTo(555002).some((m) => /expired/.test(m.text)) && sentTo(555003).some((m) => /expired/.test(m.text)), "unknown and already-used codes are refused");
+  const cid = sentTo(-100777)[0];
+  ok(cid && cid.text.includes("<code>-100777</code>") && cid.text.includes("Topic ID: <code>9</code>") && cid.message_thread_id === 9, "/chatid reports chat and topic IDs in place", cid);
+  const nSent = tgSent.length;
+  await runWorker();
+  ok(tgSent.length === nSent, "update offset prevents re-processing");
+
+  // personal notifications
+  const [{ id: tgTask }] = await pg`SELECT id FROM tasks WHERE project_id = 'p1' AND assignee_id IS DISTINCT FROM 'm3' ORDER BY id DESC LIMIT 1`;
+  const tt = (await admin.req("GET", `/api/tasks/${tgTask}`)).data;
+  await admin.req("POST", "/api/state/sync", { ops: [{ op: "put", c: "tasks", id: tgTask, v: { ...tt, assignee: "m3" } }] });
+  await admin.req("POST", "/api/state/sync", { ops: [{ op: "put", c: "comments", id: `tgc${uniq}`, v: { task: tgTask, by: "m2", text: `@John Carter <b>check</b> this ${uniq}`, at: Date.now(), re: {} } }] });
+  await runWorker();
+  const toJohn = () => sentTo(555001).map((m) => m.text as string);
+  ok(toJohn().some((t) => t.includes("<b>Sarah Chen</b> assigned you") && t.includes(tt.key)), "assignment delivered to Telegram", toJohn());
+  ok(toJohn().some((t) => t.includes("mentioned you") && t.includes("&lt;b&gt;check&lt;/b&gt;") && t.includes(uniq)), "mention delivered, user text HTML-escaped");
+  ok(sentTo(555001).every((m) => m.parse_mode === "HTML" && !m.reply_markup), "HTML messages; no button for non-https app URLs");
+  const johnPrefs = (await john0.req("GET", "/api/state")).data.notifPrefs ?? {};
+  await john0.req("POST", "/api/state/sync", { ops: [{ op: "set", c: "notifPrefs", v: { ...johnPrefs, tg_mention: false } }] });
+  const nj = toJohn().length;
+  await admin.req("POST", "/api/state/sync", { ops: [{ op: "put", c: "comments", id: `tgc2${uniq}`, v: { task: tgTask, by: "m2", text: `@John Carter again ${uniq}`, at: Date.now(), re: {} } }] });
+  await runWorker();
+  ok(toJohn().length === nj, "tg_mention off → no Telegram message");
+  ok((await pg`SELECT count(*)::int AS n FROM notifications WHERE user_id = 'm3' AND type IN ('assign','mention','comment') AND (telegram_state IS NULL OR email_state IS NULL)`)[0].n === 0, "outbox drained for both channels");
+  await john0.req("POST", "/api/state/sync", { ops: [{ op: "set", c: "notifPrefs", v: johnPrefs }] });
+  tg.blocked.add(555001);
+  await admin.req("POST", "/api/state/sync", { ops: [{ op: "put", c: "comments", id: `tgc3${uniq}`, v: { task: tgTask, by: "m2", text: `@John Carter ping ${uniq}`, at: Date.now(), re: {} } }] });
+  await runWorker();
+  st = (await john0.req("GET", "/api/me/telegram")).data;
+  ok(st.lastError === "Forbidden: bot was blocked by the user", "blocked bot surfaced to the user", st);
+  tg.blocked.clear();
+
+  // group / channel connection through the same bot
+  ok((await su.req("PATCH", "/api/platform/settings/integrations", { values: { connections: [{ id: "tg-ops", type: "telegram", name: "Ops chat", chatId: "not a chat", events: ["*"] }] } })).status === 422, "invalid chat ID rejected");
+  r = await su.req("PATCH", "/api/platform/settings/integrations", { values: { connections: [{ id: "tg-ops", type: "telegram", name: "Ops chat", chatId: "-100777", threadId: "9", events: ["task.completed"], workspaces: ["w1"] }] } });
+  ok(r.status === 200 && r.data.telegram.enabled && r.data.hasTelegramBotToken, "Telegram connection saved; bot settings kept", r.data);
+  r = await su.req("POST", "/api/platform/integrations/test", { target: "tg-ops" });
+  const grp = sentTo(-100777).at(-1);
+  ok(r.status === 200 && grp.message_thread_id === 9 && grp.text.includes("test message"), "test posted to the group topic", { r: r.data, grp });
+  const t9 = (await member.req("GET", `/api/tasks/${tgTask}`)).data;
+  await member.req("POST", "/api/state/sync", { ops: [{ op: "put", c: "tasks", id: tgTask, v: { ...t9, status: "done" } }, { op: "put", c: "activity", id: `atg${uniq}`, v: { verb: "completed", task: tgTask, project: "p1", extra: "" } }] });
+  await runWorker();
+  ok(sentTo(-100777).some((m) => m.text.includes("completed") && m.text.includes(t9.key)), "worker posts task.completed to the Telegram group");
+
+  // unlinking
+  tgUpdates.push({ update_id: 104, message: { message_id: 5, chat: { id: 555001, type: "private" }, from: { id: 555001 }, text: "/stop" } });
+  await runWorker();
+  ok((await john0.req("GET", "/api/me/telegram")).data.linked === false && sentTo(555001).at(-1).text.startsWith("Disconnected"), "/stop unlinks");
+  ok((await john0.req("DELETE", "/api/me/telegram")).data.linked === false, "disconnect from settings");
+  const tgSecrets = (await pg`SELECT secrets::text AS s FROM platform_settings WHERE key = 'integrations'`)[0].s;
+  ok(!tgSecrets.includes(TG_TOKEN) && tgSecrets.includes("telegramBotToken"), "bot token encrypted at rest");
 
   /* ---------- sign-up policy */
   await su.req("PATCH", "/api/platform/settings/general", { values: { signupMode: "invite" } });

@@ -7,6 +7,7 @@ import { D, S, me } from '../core/store.js';
 import { av, pIcon } from '../ui/helpers.js';
 import { permsTable, teamsGrid } from './members.js';
 import { page404 } from './errors.js';
+import { telegramSection } from '../features/telegram.js';
 import { SHORTCUTS } from '../overlays/modals.js';
 
 export const SET_NAV = [
@@ -33,6 +34,7 @@ export const SET_NAV = [
     [
       ['notif-email', 'Email', 'mail'],
       ['notif-push', 'Push', 'smartphone'],
+      ['notif-telegram', 'Telegram', 'send'],
       ['notif-mentions', 'Mentions', 'at-sign'],
       ['notif-assign', 'Task assignments', 'user-check'],
     ],
@@ -263,6 +265,8 @@ export function settingsBody(sec, title) {
         srow('Comments', '', tog('push_comment', np.push_comment, 'np')) +
         srow('Due date reminders', 'One day before a task is due.', tog('push_due', np.push_due, 'np'))
       );
+    case 'notif-telegram':
+      return telegramSection(H, srow, tog);
     case 'notif-mentions':
       return (
         H('Decide which mentions reach you.') +

@@ -94,7 +94,8 @@ All original handlers are kept. `VITE_API=off`, or an unreachable API, falls bac
 | `email-templates.ts`                 | built-in templates, modules, variables; `{{var}}` / `{{{raw}}}` / `{{#if}}` renderer                                                                                                       |
 | `email-admin.ts`                     | provider schemas, write-only encrypted credentials                                                                                                                                         |
 | `notify-mail.ts`, `security-mail.ts` | notification emails (worker outbox, honours user preferences); password / 2FA security alerts                                                                                              |
-| `integrations.ts`                    | connections (Slack, Teams, Discord, signed webhooks) with per-connection events and workspace scope, fed from the activity feed                                                            |
+| `telegram.ts`, `telegram-bot.ts`     | Bot API client (HTML-safe messages); account linking via one-time `/start` codes, `/stop`, `/chatid`; worker polling with a per-bot offset                                                 |
+| `integrations.ts`                    | connections (Slack, Teams, Discord, Telegram, signed webhooks) with per-connection events and workspace scope, fed from the activity feed                                                  |
 | `brand-assets.ts`                    | generated default logo and icon; SVG safety check                                                                                                                                          |
 
 ### Routes (`app/api/`)

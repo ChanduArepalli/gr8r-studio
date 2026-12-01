@@ -8,6 +8,7 @@
 import { createHmac } from "node:crypto";
 import type { Db } from "./db";
 import { platform, secret, branding, type Connection } from "./platform";
+import { esc, openButton, sendTo } from "./telegram";
 
 export type OutEvent = {
   id: string;            // activity id (idempotency key for receivers)
@@ -114,7 +115,12 @@ export async function deliver(db: Db, e: OutEvent, only?: string) {
   const brand = await branding();
   for (const c of p.settings.integrations.connections) {
     if (only ? only !== c.id : !connectionWants(c, e)) continue;
+    if (c.type === "telegram") {
+      results.push({ target: c.id, ...(await deliverTelegram(db, c, e)) });
+      continue;
+    }
     const r = await requestFor(c, e, brand.productName, brand.primaryColor);
+    if (!r) continue;
     if ("error" in r) {
       results.push({ target: c.id, ok: false, status: null, error: r.error ?? "not configured" });
       continue;
@@ -122,6 +128,23 @@ export async function deliver(db: Db, e: OutEvent, only?: string) {
     results.push({ target: c.id, ...(await post(db, c.id, e.event, r.url, r.body, r.headers)) });
   }
   return results;
+}
+
+/** Telegram group/channel connection: posts through the platform bot. */
+async function deliverTelegram(db: Db, c: Connection, e: OutEvent) {
+  const started = Date.now();
+  let r: { ok: boolean; description?: string; error_code?: number };
+  if (!c.chatId) r = { ok: false, description: `${c.name}: chat ID is not set` };
+  else {
+    const title = e.task ? `<b>${esc(e.task.key)} · ${esc(e.task.title)}</b>` : e.project ? `<b>${esc(e.project.name)}</b>` : "";
+    const where = [e.project && e.task ? esc(e.project.name) : null, esc(e.workspace.name)].filter(Boolean).join(" · ");
+    const html = `<b>${esc(e.actor.name ?? "Someone")}</b> ${esc(e.summary)}${title ? `\n${title}` : ""}\n<i>${where}</i>`;
+    r = await sendTo(c.chatId, html, { ...(c.threadId ? { message_thread_id: Number(c.threadId) } : {}), ...openButton(e.task?.url) }, db);
+  }
+  const status = r.ok ? 200 : (r.error_code ?? null);
+  const error = r.ok ? null : (r.description ?? "failed");
+  await db`INSERT INTO integration_deliveries (target, event, status, error, duration_ms) VALUES (${c.id}, ${e.event}, ${status}, ${error}, ${Date.now() - started})`;
+  return { ok: r.ok, status, error };
 }
 
 /** Loads activity rows after the cursor and turns them into events. */
