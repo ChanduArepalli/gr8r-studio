@@ -7,6 +7,7 @@ import { av, avStack, prIcon, stIcon } from '../ui/helpers.js';
 import { focusKey, render } from '../shell/render.js';
 import { FIELDS, viewOf } from '../shell/view-engine.js';
 import { TCOLS } from '../views/table.js';
+import { assignedByIcon, assigners } from '../features/assigners.js';
 import { startOfWeek } from '../views/calendar.js';
 import { ctxMenu } from './context-menu.js';
 
@@ -132,6 +133,29 @@ export function popHtml(p) {
         { search: 'Assign to…' },
       );
       break;
+    case 'assignedBy': {
+      const q = (S.ui.pop.q || '').trim();
+      const opts = assigners();
+      inner = popList(
+        [
+          { id: '', name: 'Not set', html: ic('circle-dashed', 14), on: !t?.assignedBy },
+          ...opts.map(a => ({ id: a.id, name: a.name, html: assignedByIcon(a.id), on: t?.assignedBy === a.id })),
+          ...D()
+            .members.filter(m => m.status !== 'deactivated')
+            .map(m => ({ id: m.id, name: m.name + (m.id === D().me ? ' (you)' : ''), html: av(m.id, 'sm', false), on: t?.assignedBy === m.id })),
+          // type a name that isn't listed → add it to the workspace's list right here
+          ...(q &&
+          !/[<>"]/.test(q) &&
+          !opts.some(a => a.name.toLowerCase() === q.toLowerCase()) &&
+          !D().members.some(m => m.name.toLowerCase() === q.toLowerCase())
+            ? [{ id: q, name: `Add “${q}”`, html: ic('plus', 14), act: 'popCreateAssigner', always: true }]
+            : []),
+        ],
+        { search: 'Assigned by… (type to add a name)' },
+      );
+      style = 'width:280px';
+      break;
+    }
     case 'labels':
       inner = popList(
         [
@@ -265,6 +289,8 @@ export function popHtml(p) {
           ['title', 'Title'],
           ['status', 'Status'],
           ['assignee', 'Assignee'],
+          ['assignedBy', 'Assigned by'],
+          ['assignedAt', 'Assigned date'],
           ['created', 'Created'],
           ['updated', 'Last updated'],
         ]
@@ -285,6 +311,7 @@ export function popHtml(p) {
           ['status', 'Status', 'circle-dot'],
           ['priority', 'Priority', 'signal-high'],
           ['assignee', 'Assignee', 'user'],
+          ['assignedBy', 'Assigned by', 'user-round-plus'],
           ['project', 'Project', 'folder'],
           ['due', 'Due date', 'calendar'],
           ['none', 'No grouping', 'minus'],

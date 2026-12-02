@@ -4,6 +4,7 @@ import { ic } from '../core/icons.js';
 import { LABELS, PR, PRIOS, STATUSES } from '../core/constants.js';
 import { D, S, canSee, isOver, mem, pColor, proj, visibleProjects } from '../core/store.js';
 import { av, prIcon, stIcon } from '../ui/helpers.js';
+import { assignedByIcon, assignedByName, assigners } from '../features/assigners.js';
 
 export const FIELDS = {
   status: { name: 'Status', icon: 'circle-dot', opts: () => STATUSES.map(s => ({ id: s.id, name: s.name, html: stIcon(s.id) })) },
@@ -13,6 +14,26 @@ export const FIELDS = {
     opts: () => [
       { id: 'none', name: 'Unassigned', html: av(null, 'sm', false) },
       ...D().members.map(m => ({ id: m.id, name: m.name + (m.id === D().me ? ' (you)' : ''), html: av(m.id, 'sm', false) })),
+    ],
+  },
+  assignedBy: {
+    name: 'Assigned by',
+    icon: 'user-round-plus',
+    opts: () => [
+      { id: 'none', name: 'Not set', html: ic('circle-dashed', 14) },
+      ...assigners().map(a => ({ id: a.id, name: a.name, html: assignedByIcon(a.id) })),
+      ...D().members.map(m => ({ id: m.id, name: m.name + (m.id === D().me ? ' (you)' : ''), html: av(m.id, 'sm', false) })),
+    ],
+  },
+  assignedAt: {
+    name: 'Assigned date',
+    icon: 'calendar-check',
+    opts: () => [
+      { id: 'today', name: 'Today' },
+      { id: '7', name: 'Last 7 days' },
+      { id: '30', name: 'Last 30 days' },
+      { id: 'older', name: 'Older than 30 days' },
+      { id: 'nodate', name: 'No assigned date' },
     ],
   },
   priority: { name: 'Priority', icon: 'signal-high', opts: () => PRIOS.map(p => ({ id: p.id, name: p.name, html: prIcon(p.id) })) },
@@ -73,7 +94,15 @@ export function matchF(t, f) {
   let hit;
   if (f.f === 'labels') hit = f.v.some(v => t.labels.includes(v));
   else if (f.f === 'assignee') hit = f.v.includes(t.assignee || 'none');
-  else if (f.f === 'due') {
+  else if (f.f === 'assignedBy') hit = f.v.includes(t.assignedBy || 'none');
+  else if (f.f === 'assignedAt') {
+    hit = f.v.some(v => {
+      if (v === 'nodate') return !t.assignedAt;
+      if (!t.assignedAt) return false;
+      const n = -diffD(parse(t.assignedAt), TODAY); // days ago
+      return v === 'today' ? n === 0 : v === 'older' ? n > 30 : n >= 0 && n <= +v;
+    });
+  } else if (f.f === 'due') {
     hit = f.v.some(v => {
       if (v === 'nodate') return !t.due;
       if (!t.due) return false;
@@ -106,6 +135,8 @@ export function sortTasks(ts, s) {
       priority: t => -PR[t.priority || 'none'].w,
       status: t => STATUSES.findIndex(x => x.id === t.status),
       assignee: t => mem(t.assignee)?.name || 'zzz',
+      assignedBy: t => assignedByName(t.assignedBy)?.toLowerCase() || '\uffff',
+      assignedAt: t => t.assignedAt || '9999',
       created: t => -t.created,
       updated: t => -t.updated,
       estimate: t => t.estimate || 'zzz',
@@ -127,6 +158,12 @@ export function groupTasks(ts, g) {
       ...D().members.map(m => ({ key: m.id, name: m.name, html: av(m.id, 'sm', false), set: { assignee: m.id } })),
       { key: 'none', name: 'Unassigned', html: av(null, 'sm', false), set: { assignee: null } },
     ];
+  else if (g === 'assignedBy')
+    groups = [
+      ...assigners().map(a => ({ key: a.id, name: a.name, html: assignedByIcon(a.id), set: { assignedBy: a.id } })),
+      ...D().members.map(m => ({ key: m.id, name: m.name, html: av(m.id, 'sm', false), set: { assignedBy: m.id } })),
+      { key: 'none', name: 'Assigned by not set', html: ic('circle-dashed', 14), set: { assignedBy: null } },
+    ];
   else if (g === 'project')
     groups = visibleProjects()
       .filter(canSee)
@@ -142,6 +179,7 @@ export function groupTasks(ts, g) {
   groups.forEach(G => {
     G.tasks = ts.filter(t => {
       if (g === 'assignee') return (t.assignee || 'none') === G.key;
+      if (g === 'assignedBy') return (t.assignedBy || 'none') === G.key;
       if (g === 'due') return matchF(t, { f: 'due', op: 'is', v: [G.key] });
       return t[g] === G.key;
     });

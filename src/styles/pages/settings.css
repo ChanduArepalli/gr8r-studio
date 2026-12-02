@@ -228,3 +228,14 @@
   margin-left: auto;
   flex-wrap: wrap;
 }
+/* "Assigned by" names that aren't members: a small briefcase tile the size of a small avatar */
+.ab-ic {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--text-2);
+}

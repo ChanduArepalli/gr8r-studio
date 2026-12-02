@@ -1,4 +1,5 @@
 /* ---------------- MODALS ---------------- */
+import { assignedByIcon, assignedByName } from '../features/assigners.js';
 import { $$, MOD, ago, esc, fmtDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { PCOLORS, PICONS } from '../core/constants.js';
@@ -74,6 +75,7 @@ export function taskModal(m, H) {
       ${formChip('project', `<span class="pdot" style="--c:${pColor(p)}"></span>${esc(p?.name || 'Project')}`, 'Project')}
       ${formChip('status', stPill(f.status), 'Status')}
       ${formChip('assignee', `${av(f.assignee, 'sm', false)}${esc(mem(f.assignee)?.name || 'Assignee')}`, 'Assignee')}
+      ${formChip('assignedBy', f.assignedBy && assignedByName(f.assignedBy) ? `${assignedByIcon(f.assignedBy)}${esc(assignedByName(f.assignedBy))}` : `${ic('user-round-plus', 13)}Assigned by`, 'Assigned by')}
       ${formChip('priority', prPill(f.priority), 'Priority')}
       ${formChip('date', `${ic('calendar', 13)}${f.due ? 'Due ' + fmtDate(f.due) : 'Due date'}`, 'due')}
       ${formChip('date', `${ic('calendar-arrow-up', 13)}${f.start ? 'Starts ' + fmtDate(f.start) : 'Start date'}`, 'start')}

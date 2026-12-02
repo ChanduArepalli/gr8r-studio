@@ -2,6 +2,16 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-02 — "Assigned by" and "Assigned date" on tasks
+
+Requested: two more task columns: Assigned by (with options set per workspace) and Assigned date.
+
+- **Assigned by:** pick any workspace member, or a name from the workspace's own list (clients, managers, departments). Manage the list in Settings → Assigned by. Anyone can add a name, also by typing it in the task's picker. Owners and admins can rename, reorder and delete names; deleting a name clears it from its tasks.
+- **Assigned date:** filled with today when a task gets an assignee or is reassigned, and editable on every task. Existing assigned tasks get their creation date.
+- **Where they show:** Table view (two new columns, toggled under Columns), the task panel, and the new-task form (Assigned by). Filter, sort and group by Assigned by; filter and sort by Assigned date.
+- **Database (`008_assignment.sql`):** `workspace_assigners` table; `tasks.assigned_by_user` (FK users), `tasks.assigned_by_option` (FK to the workspace's list, cleared on delete), and `tasks.assigned_at` (date, set by the `tasks_assigned_at` trigger for API clients).
+- **API:** tasks carry `assignedBy` (a member id or an `ab-…` option id) and `assignedAt` (`YYYY-MM-DD`). `/api/state` returns `assigners`, and sync accepts the `assigners` collection. A client that doesn't send these fields leaves them unchanged.
+
 ## 2026-12-01 — Install as a desktop app (PWA)
 
 Requested: "install as desktop app".

@@ -103,6 +103,38 @@ export async function putLabel(db: Db, ctx: Ctx, raw: unknown) {
   return v.id;
 }
 
+/* ------------------------------------------------------------------ "Assigned by" options */
+// Options are ids "ab-…"; member ids never start with "ab-", so a task's assignedBy is unambiguous.
+export const ASSIGNER_RE = /^ab-[a-z0-9_-]{1,36}$/;
+const AssignerIn = z.object({
+  id: z.string().regex(ASSIGNER_RE, "Invalid option id"),
+  name: z.string().trim().min(1).max(60).regex(/^[^<>"]+$/, 'Names can\'t contain < > or "'),
+  order: z.number().finite().optional(),
+});
+
+/** "Assigned by" options: any writer can add one from the picker; renaming and deleting need an admin. */
+export async function putAssigner(db: Db, ctx: Ctx, raw: unknown) {
+  assertWriter(ctx);
+  const v = AssignerIn.parse(raw);
+  const [cur] = await db<{ name: string }[]>`SELECT name FROM workspace_assigners WHERE workspace_id = ${ctx.workspaceId} AND id = ${v.id}`;
+  if (cur && cur.name !== v.name) assertAdmin(ctx);
+  const [dupe] = await db`SELECT 1 FROM workspace_assigners WHERE workspace_id = ${ctx.workspaceId} AND id <> ${v.id} AND lower(btrim(name)) = lower(${v.name})`;
+  if (dupe) throw conflict(`"${v.name}" is already in the list`);
+  await db`
+    INSERT INTO workspace_assigners (workspace_id, id, name, position)
+    VALUES (${ctx.workspaceId}, ${v.id}, ${v.name}, coalesce(${v.order ?? null}, (SELECT coalesce(max(position), 0) + 1 FROM workspace_assigners WHERE workspace_id = ${ctx.workspaceId})))
+    ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, position = coalesce(${v.order ?? null}, workspace_assigners.position)`;
+  if (!cur) await auditCtx(db, ctx, "assigner.created", { type: "assigner", id: v.id }, { name: v.name });
+  return v.id;
+}
+
+/** Deleting an option clears it from tasks (foreign key ON DELETE SET NULL). */
+export async function deleteAssigner(db: Db, ctx: Ctx, id: string) {
+  assertAdmin(ctx);
+  const r = await db`DELETE FROM workspace_assigners WHERE workspace_id = ${ctx.workspaceId} AND id = ${id} RETURNING id`;
+  if (r.length) await auditCtx(db, ctx, "assigner.deleted", { type: "assigner", id });
+}
+
 export async function deleteLabel(db: Db, ctx: Ctx, id: string) {
   assertAdmin(ctx);
   await db`UPDATE tasks SET labels = array_remove(labels, ${id}) WHERE workspace_id = ${ctx.workspaceId} AND ${id} = ANY(labels)`;
@@ -346,6 +378,8 @@ export const TaskIn = z.object({
   title: z.string().trim().min(1).max(300),
   status: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).default("todo"), // a workspace status id
   assignee: zRef,
+  assignedBy: zRef,                               // a member id, or an "Assigned by" option id (ab-…)
+  assignedAt: zDate,                              // filled with today when assigned (database trigger)
   priority: z.enum(["urgent", "high", "medium", "low", "none"]).default("none"),
   due: zDate,
   start: zDate,
@@ -383,6 +417,18 @@ export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: bool
   }
   await assertProjectAccess(db, ctx, v.project, true);
   await assertMembers(db, ctx.workspaceId, [v.assignee]);
+  // fields a client didn't send keep their stored value (older clients, partial REST updates)
+  const sent = (k: string) => !!raw && typeof raw === "object" && k in (raw as object);
+  const keepBy = !sent("assignedBy"), keepAt = !sent("assignedAt");
+  // assigned by: an option of this workspace or a member of it; anything else (e.g. deleted meanwhile) is cleared
+  let byUser: string | null = null, byOption: string | null = null;
+  if (v.assignedBy && ASSIGNER_RE.test(v.assignedBy)) {
+    const [o] = await db`SELECT 1 FROM workspace_assigners WHERE workspace_id = ${ctx.workspaceId} AND id = ${v.assignedBy}`;
+    if (o) byOption = v.assignedBy;
+  } else if (v.assignedBy) {
+    const [m] = await db`SELECT 1 FROM workspace_members WHERE workspace_id = ${ctx.workspaceId} AND user_id = ${v.assignedBy}`;
+    if (m) byUser = v.assignedBy;
+  }
   const statuses = await workspaceStatuses(db, ctx.workspaceId);
   const st = statuses.find((s) => s.id === v.status);
   if (!st) throw badRequest(`Unknown status "${v.status}"`);
@@ -420,7 +466,10 @@ export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: bool
     }
     await db`
       UPDATE tasks SET project_id = ${v.project}, key = ${key}, title = ${v.title}, description = ${desc},
-        status = ${v.status}, priority = ${v.priority}, assignee_id = ${v.assignee}, start_date = ${start}, due_date = ${v.due},
+        status = ${v.status}, priority = ${v.priority}, assignee_id = ${v.assignee},
+        assigned_by_user = CASE WHEN ${keepBy} THEN assigned_by_user ELSE ${byUser} END,
+        assigned_by_option = CASE WHEN ${keepBy} THEN assigned_by_option ELSE ${byOption} END,
+        assigned_at = CASE WHEN ${keepAt} THEN assigned_at ELSE ${v.assignedAt}::date END, start_date = ${start}, due_date = ${v.due},
         estimate = ${v.estimate}, recur = ${v.recur ?? null}, labels = ${v.labels}, deps = ${deps},
         extra = ${db.json(extra as never)}, position = coalesce(${v.order ?? null}, position), parent_id = ${parent},
         archived_at = CASE WHEN ${archivedAt}::timestamptz IS NULL THEN NULL ELSE coalesce(archived_at, ${archivedAt}) END
@@ -430,9 +479,10 @@ export async function putTask(db: Db, ctx: Ctx, raw: unknown, opts: { log?: bool
     const order = v.order ?? (await db<{ n: number }[]>`SELECT coalesce(max(position), 0) + 1 AS n FROM tasks WHERE project_id = ${v.project}`)[0].n;
     await db`
       INSERT INTO tasks (id, workspace_id, project_id, key, title, description, status, priority, assignee_id, created_by,
+        assigned_by_user, assigned_by_option, assigned_at,
         start_date, due_date, estimate, recur, labels, deps, extra, position, archived_at, created_at, parent_id)
       VALUES (${v.id}, ${ctx.workspaceId}, ${v.project}, ${v.key || null}, ${v.title}, ${desc}, ${v.status}, ${v.priority},
-        ${v.assignee}, ${ctx.user.id}, ${start}, ${v.due}, ${v.estimate}, ${v.recur ?? null}, ${v.labels}, ${deps},
+        ${v.assignee}, ${ctx.user.id}, ${byUser}, ${byOption}, ${v.assignedAt}, ${start}, ${v.due}, ${v.estimate}, ${v.recur ?? null}, ${v.labels}, ${deps},
         ${db.json(extra as never)}, ${order}, ${archivedAt}, ${created}, ${parent})`;
     if (opts.log) await logActivity(db, ctx, { verb: "created", taskId: v.id, projectId: v.project });
   }

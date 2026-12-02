@@ -55,6 +55,7 @@ import './actions/teams.js';
 import './actions/telegram.js';
 import './actions/workflow.js';
 import './actions/pwa.js';
+import './actions/assigners.js';
 import { initPwa } from './core/pwa.js';
 import './actions/archive.js';
 import { S, D } from './core/store.js';

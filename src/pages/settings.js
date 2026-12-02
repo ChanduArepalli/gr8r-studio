@@ -12,6 +12,7 @@ import { telegramSection } from '../features/telegram.js';
 import { labelsSection, statusesSection } from '../features/workflow.js';
 import { SHORTCUTS } from '../overlays/modals.js';
 import { appSection } from '../features/app-install.js';
+import { assignersSection } from '../features/assigners.js';
 
 export const SET_NAV = [
   [
@@ -32,6 +33,7 @@ export const SET_NAV = [
       ['permissions', 'Permissions', 'shield'],
       ['statuses', 'Statuses', 'circle-dot'],
       ['labels', 'Labels', 'tag'],
+      ['assigners', 'Assigned by', 'user-round-plus'],
     ],
   ],
   [
@@ -333,6 +335,8 @@ export function settingsBody(sec, title) {
         ) +
         srow('Confirm before deleting tasks', '', tog('confirmDel', P.confirmDel !== false))
       );
+    case 'assigners':
+      return assignersSection(H);
     case 'app':
       return appSection(H);
     case 'shortcuts':

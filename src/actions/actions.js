@@ -29,6 +29,7 @@ import {
   visibleProjects,
 } from '../core/store.js';
 import { fileType, fsize } from '../ui/helpers.js';
+import { assignedByName } from '../features/assigners.js';
 import { effectiveDark } from '../core/theme.js';
 import { mutate, toast } from '../ui/toast.js';
 import { autosize, focusKey, fxSet, go, render } from '../shell/render.js';
@@ -72,6 +73,8 @@ export function createTask(f) {
       fav: false,
       recur: null,
       parent: null,
+      assignedBy: null,
+      assignedAt: null,
     },
     f,
     { project: p.id, parent: parent ? parent.id : null },
@@ -80,6 +83,7 @@ export function createTask(f) {
   t.id = f.id || uid('t');
   t.key = f.key || nextKey(p);
   t.depth = parent ? depthOf(parent) + 1 : 0;
+  if (t.assignee && !t.assignedAt) t.assignedAt = iso(new Date());
   D().tasks.push(t);
   fxSet({ added: t.id });
   logAct('created', t);
@@ -105,7 +109,12 @@ export function applyPatch(t, patch) {
         cloneTask(t, { status: 'todo', due: nd, start: nd, attachments: [], fav: t.fav }, { status: 'todo' });
         msgs.push(`Next “${t.title}” scheduled for ${fmtDate(nd)}`);
       }
-    } else if (k === 'assignee') logAct('assigned', t, nv ? `to ${mem(nv)?.name}` : '(unassigned)');
+    } else if (k === 'assignee') {
+      logAct('assigned', t, nv ? `to ${mem(nv)?.name}` : '(unassigned)');
+      // Assigned date: today whenever someone is (re)assigned, unless this change sets it too
+      if (nv && !('assignedAt' in patch)) t.assignedAt = iso(new Date());
+    } else if (k === 'assignedBy') logAct('set assigned by on', t, nv ? `to ${assignedByName(nv) || '—'}` : '(cleared)');
+    else if (k === 'assignedAt') logAct('changed assigned date of', t, nv ? `to ${fmtDate(nv)}` : '(cleared)');
     else if (k === 'priority') logAct('changed priority of', t, `to ${PR[nv].name}`);
     else if (k === 'due') logAct('changed due date of', t, nv ? `to ${fmtDate(nv)}` : '(cleared)');
     else if (k === 'start') logAct('changed start date of', t, nv ? `to ${fmtDate(nv)}` : '(cleared)');
@@ -328,13 +337,20 @@ A.popPick = el => {
     toast(`${m.name} is now ${v === 'Admin' ? 'an' : 'a'} ${v}`);
     return;
   }
-  const field = { status: 'status', priority: 'priority', assignee: 'assignee', project: 'project', recur: 'recur', estimate: 'estimate', date: p.field }[
-    p.type
-  ];
+  const field = {
+    status: 'status',
+    priority: 'priority',
+    assignee: 'assignee',
+    assignedBy: 'assignedBy',
+    project: 'project',
+    recur: 'recur',
+    estimate: 'estimate',
+    date: p.field,
+  }[p.type];
   if (!field) return;
-  if (field === 'assignee' && !v) v = null;
+  if ((field === 'assignee' || field === 'assignedBy') && !v) v = null;
   if (field === 'recur' && v === 'Does not repeat') v = null;
-  if ((field === 'estimate' || field === 'due' || field === 'start') && !v) v = null;
+  if ((field === 'estimate' || field === 'due' || field === 'start' || field === 'assignedAt') && !v) v = null;
   S.ui.pop = null;
   const patch = { [field]: v };
   if (field === 'due' && v && p.id !== '__form') {
@@ -556,6 +572,7 @@ A.editTask = el => {
     project: t.project,
     status: t.status,
     assignee: t.assignee,
+    assignedBy: t.assignedBy ?? null,
     priority: t.priority,
     due: t.due,
     start: t.start,
@@ -582,6 +599,7 @@ A.newTask = el => {
     project: canSee(proj(pid)) ? pid : 'p1',
     status: 'todo',
     assignee: d.assignee || D().me,
+    assignedBy: null,
     priority: 'medium',
     due: d.due || null,
     start: null,
@@ -642,6 +660,7 @@ A.submitTask = () => {
     project: f.project,
     status: f.status,
     assignee: f.assignee,
+    assignedBy: f.assignedBy ?? null,
     priority: f.priority,
     due: f.due,
     start: f.start && f.due && f.start > f.due ? f.due : f.start,

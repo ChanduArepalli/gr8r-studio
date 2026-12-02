@@ -18,6 +18,7 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `005_telegram.sql`           | Telegram account links, one-time link codes, Telegram delivery state                         |
 | `006_task_tree.sql`          | nested sub-tasks: `tasks.parent_id` + `depth`, tree rules, conversion of checklist sub-tasks |
 | `007_workflow.sql`           | workspace statuses and labels; `tasks.status` → text FK, `tasks.status_category`             |
+| `008_assignment.sql`         | "Assigned by" list (`workspace_assigners`); `tasks.assigned_by_user/option`, `assigned_at`   |
 
 ## Conventions
 
@@ -84,6 +85,12 @@ Migrations are **forward-only**: never edit an applied file; add a new one.
 | `platform_settings`      | one row per group (`branding`, `email`, `storage`, `integrations`, `general`): `value` jsonb (validated by zod), `secrets` jsonb of AES-256-GCM ciphertexts, `version` |
 | `platform_assets`        | `logo`, `logo_dark`, `icon`, `favicon` as bytea (max 1 MB), mime type, sha256 (used as ETag/cache key)                                                                 |
 | `integration_deliveries` | connection delivery log: target (connection id), event, HTTP status, error, duration                                                                                   |
+
+## Assigned by and assigned date (008)
+
+- `workspace_assigners (workspace_id, id, name, position)`: ids are `ab-…`, names unique per workspace.
+- `tasks.assigned_by_user` (FK users, `ON DELETE SET NULL`) **or** `tasks.assigned_by_option` (FK to `workspace_assigners`, `ON DELETE SET NULL (assigned_by_option)`); a check allows at most one. The API exposes them as one field, `assignedBy`.
+- `tasks.assigned_at date`: the `tasks_assigned_at` trigger sets today on insert with an assignee, and on a change of assignee unless the same update sets the date.
 
 ## Workflow: statuses and labels (007)
 

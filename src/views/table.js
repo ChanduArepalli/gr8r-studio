@@ -4,12 +4,15 @@ import { ic } from '../core/icons.js';
 import { S, isOver, mem, pColor, proj, task } from '../core/store.js';
 import { av, dueHtml, empty, lbl, prPill, stIcon, stPill } from '../ui/helpers.js';
 import { groupTasks, viewOf } from '../shell/view-engine.js';
+import { assignedByIcon, assignedByName } from '../features/assigners.js';
 
 export const TCOLS = [
   ['title', 'Task', 314],
   ['status', 'Status', 132],
   ['priority', 'Priority', 112],
   ['assignee', 'Assignee', 156],
+  ['assignedBy', 'Assigned by', 156],
+  ['assignedAt', 'Assigned date', 124],
   ['due', 'Due date', 112],
   ['start', 'Start date', 112],
   ['labels', 'Labels', 180],
@@ -31,6 +34,12 @@ export function tcell(t, c) {
       return `<td class="cellbtn" data-a="pop" data-pop="priority" data-id="${t.id}"><span class="row" style="gap:6px">${prPill(t.priority)}</span></td>`;
     case 'assignee':
       return `<td class="cellbtn" data-a="pop" data-pop="assignee" data-id="${t.id}"><span class="row" style="gap:6px">${av(t.assignee, 'sm', false)}<span class="trunc ${t.assignee ? '' : 'faint'}">${esc(mem(t.assignee)?.name || 'Unassigned')}</span></span></td>`;
+    case 'assignedBy': {
+      const n = assignedByName(t.assignedBy);
+      return `<td class="cellbtn" data-a="pop" data-pop="assignedBy" data-id="${t.id}"><span class="row" style="gap:6px">${n ? `${assignedByIcon(t.assignedBy)}<span class="trunc">${esc(n)}</span>` : '<span class="faint">—</span>'}</span></td>`;
+    }
+    case 'assignedAt':
+      return `<td class="cellbtn num" data-a="pop" data-pop="date" data-field="assignedAt" data-id="${t.id}">${t.assignedAt ? fmtDate(t.assignedAt) : '<span class="faint">—</span>'}</td>`;
     case 'due':
       return `<td class="cellbtn num ${isOver(t) ? '' : ''}" data-a="pop" data-pop="date" data-field="due" data-id="${t.id}" style="${isOver(t) ? 'color:var(--red)' : ''}">${t.due ? fmtDate(t.due) : '<span class="faint">—</span>'}</td>`;
     case 'start':

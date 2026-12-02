@@ -1,7 +1,8 @@
 /* =====================================================================
    PAGES
    ===================================================================== */
-import { ago, esc, relDate } from '../core/utils.js';
+import { ago, esc, fmtDate, relDate } from '../core/utils.js';
+import { cellAssignedBy } from '../features/assigners.js';
 import { ic } from '../core/icons.js';
 import { isDone, PR, ST } from '../core/constants.js';
 import { D, S, commentsOf, isOver, kids, mem, pColor, proj, subStats, task } from '../core/store.js';
@@ -12,6 +13,8 @@ import { fxc } from '../shell/render.js';
 export const LCOLS = {
   status: ['Status', '126px'],
   assignee: ['Assignee', '150px'],
+  assignedBy: ['Assigned by', '150px'],
+  assignedAt: ['Assigned', '104px'],
   priority: ['Priority', '108px'],
   due: ['Due date', '104px'],
   labels: ['Labels', '168px'],
@@ -37,7 +40,19 @@ export function cellProject(t) {
   const p = proj(t.project);
   return `<button class="pillbtn" data-a="pop" data-pop="project" data-id="${t.id}" aria-label="Project"><span class="pdot" style="--c:${pColor(p)}"></span><span class="trunc">${esc(p?.name)}</span></button>`;
 }
-export const CELL = { status: cellStatus, assignee: cellAssignee, priority: cellPrio, due: cellDue, labels: cellLabels, project: cellProject };
+export function cellAssignedAt(t) {
+  return `<button class="pillbtn ${t.assignedAt ? '' : 'empty'}" data-a="pop" data-pop="date" data-field="assignedAt" data-id="${t.id}" aria-label="Assigned date">${ic('calendar-check', 13)}<span class="num">${t.assignedAt ? fmtDate(t.assignedAt) : 'Set'}</span></button>`;
+}
+export const CELL = {
+  assignedBy: cellAssignedBy,
+  assignedAt: cellAssignedAt,
+  status: cellStatus,
+  assignee: cellAssignee,
+  priority: cellPrio,
+  due: cellDue,
+  labels: cellLabels,
+  project: cellProject,
+};
 
 export function taskRow(t, cols, tpl, opt = {}) {
   const sel = S.ui.sel.has(t.id);

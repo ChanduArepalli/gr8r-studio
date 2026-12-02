@@ -168,6 +168,7 @@ export function syncWorkflow(data = S?.data) {
   if (!data) return;
   if (!Array.isArray(data.statuses) || !data.statuses.length) data.statuses = DEFAULT_STATUSES.map(x => ({ ...x }));
   if (!Array.isArray(data.labels)) data.labels = DEFAULT_LABELS.map(x => ({ ...x }));
+  if (!Array.isArray(data.assigners)) data.assigners = [];
   setWorkflow(data.statuses, data.labels);
 }
 export function normalizeTree(data) {
@@ -178,6 +179,8 @@ export function normalizeTree(data) {
   const add = [];
   for (const t of data.tasks) {
     if (t.parent === undefined) t.parent = null;
+    if (t.assignedBy === undefined) t.assignedBy = null;
+    if (t.assignedAt === undefined) t.assignedAt = t.assignee ? iso(new Date(t.created || Date.now())) : null;
     if (Array.isArray(t.subtasks)) {
       const p = data.projects?.find(x => x.id === t.project);
       t.subtasks.forEach((s, i) => {

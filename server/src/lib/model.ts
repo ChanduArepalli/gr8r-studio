@@ -37,6 +37,7 @@ type TaskRow = {
   estimate: string | null; recur: string | null; labels: string[]; deps: string[]; extra: Record<string, unknown>;
   position: number; completedAt: Date | null; archivedAt: Date | null; createdAt: Date; updatedAt: Date; fav: boolean;
   parentId: string | null; depth: number;
+  assignedByUser: string | null; assignedByOption: string | null; assignedAt: string | null;
 };
 type FileRow = {
   id: string; projectId: string | null; taskId: string | null; name: string; kind: string; sizeLabel: string;
@@ -72,6 +73,7 @@ const toAttachment = (r: FileRow) => {
 export const toTask = (r: TaskRow, atts: FileRow[] = []) => ({
   ...r.extra,
   id: r.id, key: r.key, project: r.projectId, title: r.title, status: r.status, assignee: r.assigneeId,
+  assignedBy: r.assignedByUser ?? r.assignedByOption ?? null, assignedAt: r.assignedAt ?? null,
   priority: r.priority, due: r.dueDate, start: r.startDate, labels: r.labels, parent: r.parentId, depth: r.depth,
   attachments: atts.map(toAttachment), deps: r.deps, desc: r.description, estimate: r.estimate,
   created: ms(r.createdAt), updated: ms(r.updatedAt), order: r.position, fav: r.fav, recur: r.recur,
@@ -103,6 +105,7 @@ export async function loadTasks(db: Db, ctx: Ctx, where = db``, limit = 5000) {
     SELECT t.id, t.key, t.project_id, t.title, t.description, t.status, t.priority, t.assignee_id, t.created_by,
            t.start_date, t.due_date, t.estimate, t.recur, t.labels, t.deps, t.extra, t.position, t.completed_at,
            t.archived_at, t.created_at, t.updated_at, t.parent_id, t.depth,
+           t.assigned_by_user, t.assigned_by_option, t.assigned_at,
            EXISTS (SELECT 1 FROM favorites f WHERE f.user_id = ${ctx.user.id} AND f.entity_type = 'task' AND f.entity_id = t.id) AS fav
     FROM tasks t JOIN projects p ON p.id = t.project_id
     WHERE ${visibleProjects(db, ctx)} ${where}
@@ -135,7 +138,7 @@ export async function loadProject(db: Db, ctx: Ctx, id: string) {
 export async function loadState(db: Db, ctx: Ctx, currentSessionId: string) {
   const wsId = ctx.workspaceId;
   const vis = visibleProjects(db, ctx);
-  const [ws, workspaces, members, teams, projects, tasks, comments, activity, notifs, files, events, views, sessions, invoices, user, labels, statuses] =
+  const [ws, workspaces, members, teams, projects, tasks, comments, activity, notifs, files, events, views, sessions, invoices, user, labels, statuses, assigners] =
     await Promise.all([
       db`SELECT id, name, url, color, brand, plan FROM workspaces WHERE id = ${wsId}`,
       db`SELECT w.id, w.name, w.color, w.plan, w.brand, w.url FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
@@ -167,6 +170,7 @@ export async function loadState(db: Db, ctx: Ctx, currentSessionId: string) {
       db`SELECT prefs, notif_prefs, recent_searches, totp_enabled_at IS NOT NULL AS tfa_enabled FROM users WHERE id = ${ctx.user.id}`,
       db<{ id: string; name: string; color: string; position: number }[]>`SELECT id, name, color, position FROM workspace_labels WHERE workspace_id = ${wsId} ORDER BY position, created_at`,
       db<{ id: string; name: string; color: string; category: string; position: number }[]>`SELECT id, name, color, category, position FROM workspace_statuses WHERE workspace_id = ${wsId} ORDER BY position, created_at`,
+      db<{ id: string; name: string; position: number }[]>`SELECT id, name, position FROM workspace_assigners WHERE workspace_id = ${wsId} ORDER BY position, created_at`,
     ]);
 
   const w = ws[0];
@@ -184,6 +188,7 @@ export async function loadState(db: Db, ctx: Ctx, currentSessionId: string) {
       teams: teams.map((t) => ({ id: t.id, name: t.name, icon: t.icon, c: t.color, desc: t.description })),
       labels: labels.map((l) => ({ id: l.id, name: l.name, c: l.color, order: l.position })),
       statuses: statuses.map((s) => ({ id: s.id, name: s.name, c: s.color, cat: s.category, order: s.position })),
+      assigners: assigners.map((a) => ({ id: a.id, name: a.name, order: a.position })),
       projects: projects.map(toProject),
       projOrder: projects.map((p) => p.id),
       tasks,

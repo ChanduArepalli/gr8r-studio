@@ -7,6 +7,7 @@ import { D, MAX_DEPTH, S, ancestors, commentsOf, depthOf, isOver, kids, mem, pCo
 import { FT, av, filePrev, fileType, fmtComment, lbl, progBar } from '../ui/helpers.js';
 import { fxc } from '../shell/render.js';
 import { cellAssignee, cellDue, cellPrio, cellProject, cellStatus } from '../components/task-list.js';
+import { cellAssignedBy } from '../features/assigners.js';
 import { modalHtml } from './modals.js';
 import { popHtml } from './popovers.js';
 import { paletteHtml } from './palette.js';
@@ -74,6 +75,8 @@ export function drawerHtml(t) {
         ${prop('circle-dot', 'Status', cellStatus(t))}
         ${prop('signal-high', 'Priority', cellPrio(t))}
         ${prop('user', 'Assignee', cellAssignee(t))}
+        ${prop('user-round-plus', 'Assigned by', cellAssignedBy(t))}
+        ${prop('calendar-check', 'Assigned date', `<button class="pillbtn ${t.assignedAt ? '' : 'empty'}" data-a="pop" data-pop="date" data-field="assignedAt" data-id="${t.id}">${ic('calendar', 13)}${t.assignedAt ? fmtDate(t.assignedAt) : 'Set date'}</button>`)}
         ${prop('calendar', 'Due date', cellDue(t))}
         ${prop('calendar-arrow-up', 'Start date', `<button class="pillbtn ${t.start ? '' : 'empty'}" data-a="pop" data-pop="date" data-field="start" data-id="${t.id}">${ic('calendar', 13)}${t.start ? fmtDate(t.start) : 'Set date'}</button>`)}
         ${prop('folder', 'Project', cellProject(t))}

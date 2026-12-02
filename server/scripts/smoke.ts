@@ -264,6 +264,35 @@ async function main() {
   await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...(await member.get(`/api/tasks/${tid}`)).data, status: "done" } }]);
   await admin.sync([{ op: "del", c: "statuses", id: "blocked" }]);
 
+  // ---------------------------------------------------------------- assigned by + assigned date
+  const ab = "ab-client" + uniq.toLowerCase().replace(/[^a-z0-9]/g, "");
+  r = await member.sync([{ op: "put", c: "assigners", id: ab, v: { name: "Client " + uniq } }]);
+  ok(r.data.applied === 1 && (await member.get("/api/state")).data.data.assigners.some((x: any) => x.id === ab), "members can add an 'Assigned by' option; it's in the state", r.data);
+  r = await member.sync([{ op: "put", c: "assigners", id: ab, v: { name: "Renamed" } }]);
+  ok(r.data.rejected[0]?.code === "forbidden", "renaming an option needs an admin", r.data);
+  r = await admin.sync([{ op: "put", c: "assigners", id: "ab-x" + uniq.toLowerCase().replace(/[^a-z0-9]/g, ""), v: { name: "client " + uniq } }]);
+  ok(/already in the list/.test(r.data.rejected[0]?.message), "duplicate option names refused", r.data);
+  let at = (await member.get(`/api/tasks/${tid}`)).data;
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...at, assignee: null, assignedAt: null } }]);
+  at = (await member.get(`/api/tasks/${tid}`)).data;
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...at, assignee: wst.me, assignedBy: ab } }]);
+  at = (await member.get(`/api/tasks/${tid}`)).data;
+  ok(/^\d{4}-\d{2}-\d{2}$/.test(at.assignedAt ?? "") && at.assignedBy === ab, "assigning fills Assigned date; Assigned by option saved", at);
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...at, assignedAt: "2030-01-05", assignedBy: wst.me } }]);
+  at = (await member.get(`/api/tasks/${tid}`)).data;
+  ok(at.assignedAt === "2030-01-05" && at.assignedBy === wst.me, "Assigned date is editable; a member can be Assigned by", at);
+  const { assignedBy: _ab, assignedAt: _aa, ...older } = at;
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...older, title: at.title } }]);
+  at = (await member.get(`/api/tasks/${tid}`)).data;
+  ok(at.assignedAt === "2030-01-05" && at.assignedBy === wst.me, "clients that don't send the fields leave them unchanged", at);
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...at, assignedBy: "not-a-member" } }]);
+  ok((await member.get(`/api/tasks/${tid}`)).data.assignedBy === null, "unknown Assigned by is cleared");
+  await member.sync([{ op: "put", c: "tasks", id: tid, v: { ...at, assignedBy: ab } }]);
+  r = await member.sync([{ op: "del", c: "assigners", id: ab }]);
+  ok(r.data.rejected[0]?.code === "forbidden", "only admins delete options", r.data);
+  r = await admin.sync([{ op: "del", c: "assigners", id: ab }]);
+  ok(r.data.applied === 1 && (await member.get(`/api/tasks/${tid}`)).data.assignedBy === null, "deleting an option clears it from tasks", r.data);
+
   // ---------------------------------------------------------------- files
   const fd = new FormData();
   fd.append("file", new Blob(["hello gr8r"], { type: "text/plain" }), "notes.txt");
