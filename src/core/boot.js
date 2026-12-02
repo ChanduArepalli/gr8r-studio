@@ -2,6 +2,39 @@
 import { S } from './store.js';
 import { api, API_ENABLED, Auth, State, ApiError, setWorkspace } from './api.js';
 import { applyState, startPolling, stopSync } from './sync.js';
+import { toast } from '../ui/toast.js';
+
+/* An invite for an existing account is accepted after that person signs in (see handleEmailLinks).
+   The token waits in sessionStorage (this tab only) until then. */
+const INVITE_KEY = 'gr8r_pending_invite';
+export function rememberInvite(token) {
+  try {
+    sessionStorage.setItem(INVITE_KEY, token);
+  } catch {
+    /* storage blocked: the person can open the link again after signing in */
+  }
+}
+async function acceptPendingInvite() {
+  let token = null;
+  try {
+    token = sessionStorage.getItem(INVITE_KEY);
+  } catch {
+    return false;
+  }
+  if (!token) return false;
+  try {
+    const r = await Auth.acceptInvite(token);
+    sessionStorage.removeItem(INVITE_KEY);
+    if (r.workspaces?.[0]) setWorkspace(r.workspaces[0]);
+    setTimeout(() => toast('You’ve joined the workspace'), 900);
+    return true;
+  } catch (e) {
+    // signed in as a different account: keep the invite for when they switch; otherwise drop it
+    if (e.code !== 'sign_in_required') sessionStorage.removeItem(INVITE_KEY);
+    setTimeout(() => toast(e.message, { kind: e.code === 'sign_in_required' ? 'info' : 'err', ms: 9000 }), 900);
+    return false;
+  }
+}
 
 /**
  * Returns one of:
@@ -24,6 +57,7 @@ export async function boot() {
     console.warn('[gr8r] backend unreachable — running in local demo mode', e);
     return 'local';
   }
+  if (await acceptPendingInvite()) me = await Auth.me();
   S.me = me.user;
   const ws = me.workspaces || [];
   if (!ws.length) {

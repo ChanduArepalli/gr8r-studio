@@ -35,7 +35,7 @@ const DEL_ORDER: Collection[] = ["notifs", "activity", "savedViews", "events", "
 type Result = {
   applied: number;
   rejected: { c: string; id?: string; op: string; code: string; message: string }[];
-  invites: { id: string; email: string; link: string }[];
+  invites: { id: string; email: string; link: string; emailed: boolean }[];
   deletedBlobs: string[];
 };
 
@@ -100,9 +100,10 @@ export async function applySync(t: Tx, ctx: Ctx, ops: SyncOp[]): Promise<Result>
             if (r.inviteToken) {
               const email = String(v.email).toLowerCase();
               const link = `${appUrl()}/#accept-invite?token=${r.inviteToken}`;
-              res.invites.push({ id: r.id, email, link });
               const [w] = await db<{ name: string }[]>`SELECT name FROM workspaces WHERE id = ${ctx.workspaceId}`;
-              await sendTemplate("invitations.member_invite", email, { inviterName: ctx.user.name, workspaceName: w.name, role: String(v.role ?? "Member"), link }, { workspaceId: ctx.workspaceId });
+              const sent = await sendTemplate("invitations.member_invite", email, { inviterName: ctx.user.name, workspaceName: w.name, role: String(v.role ?? "Member"), link }, { workspaceId: ctx.workspaceId });
+              // the link goes back to the inviting admin too, so it can be copied when email isn't set up
+              res.invites.push({ id: r.id, email, link, emailed: sent.delivered });
             }
             return;
           }

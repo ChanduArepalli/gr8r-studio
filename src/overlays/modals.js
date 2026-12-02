@@ -1,4 +1,5 @@
 /* ---------------- MODALS ---------------- */
+import { inviteLinks } from '../core/invite-links.js';
 import { assignedByIcon, assignedByName } from '../features/assigners.js';
 import { $$, MOD, ago, esc, fmtDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
@@ -39,6 +40,8 @@ export function modalHtml(m) {
       return wrap('', shareModal(m, H));
     case 'invite':
       return wrap('', inviteModal(m, H));
+    case 'inviteLinks':
+      return wrap('', inviteLinksModal(m, H));
     case 'confirm':
       return wrap('sm', confirmModal(m, H));
     case 'prompt':
@@ -221,7 +224,7 @@ export function shareModal(m, H) {
 }
 export function inviteModal(m, H) {
   const err = S.ui.errors.invite;
-  return `${H('Invite to ' + esc(D().ws.name), 'Invited people get an email with a link to join.')}
+  return `${H('Invite to ' + esc(D().ws.name), 'You’ll get a link for each person to share yourself; it’s emailed too when email is set up.')}
   <form class="modal-b" data-submit="submitInvite">
     <div class="field"><label class="label" for="inv-emails">Email addresses</label><textarea class="textarea ${err ? 'is-error' : ''}" id="inv-emails" placeholder="name@company.com, another@company.com" rows="3" autofocus>${esc(S.ui.inviteDraft || '')}</textarea>${err ? `<span class="err">${ic('circle-alert', 12)}${err}</span>` : '<span class="hint">Separate multiple addresses with commas.</span>'}</div>
     <div class="row" style="gap:12px"><div class="field grow"><label class="label" for="inv-role">Role</label><select class="select" id="inv-role">${['Member', 'Admin', 'Guest'].map(r => `<option>${r}</option>`).join('')}</select></div>
@@ -230,7 +233,7 @@ export function inviteModal(m, H) {
       .join('')}</select></div></div>
     <div class="alert info">${ic('info', 14)}<span><b>Guests</b> can only see projects they're added to and can't create projects.</span></div>
   </form>
-  <div class="modal-f"><button class="btn btn-ghost" data-a="copyInviteLink">${ic('link', 14)}Copy invite link</button><span class="sp"></span><button class="btn btn-secondary" data-a="closeModal">Cancel</button><button class="btn btn-primary" data-a="submitInvite" id="inv-submit">Send invites</button></div>`;
+  <div class="modal-f"><span class="sp"></span><button class="btn btn-secondary" data-a="closeModal">Cancel</button><button class="btn btn-primary" data-a="submitInvite" id="inv-submit">Invite</button></div>`;
 }
 export function confirmModal(m) {
   const needs = m.typeName;
@@ -293,4 +296,28 @@ export function filePreviewModal(m, H) {
   <div class="modal-b"><div style="border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden">${filePrev(f).replace('class="fprev"', 'class="fprev" style="aspect-ratio:16/9"')}</div>
   ${m.tid ? `<div class="row faint" style="font-size:12.5px">${ic('link', 13)}Attached to <button class="link" data-a="openTask" data-id="${m.tid}">${esc(task(m.tid)?.title)}</button></div>` : ''}</div>
   <div class="modal-f"><button class="btn btn-secondary" data-a="copyLink" data-fid="${f.id}">${ic('link', 14)}Copy link</button><span class="sp"></span><button class="btn btn-primary" data-a="closeModal">Close</button></div>`;
+}
+
+/** Invite links to copy and share (see actions/invites.js). */
+export function inviteLinksModal(m, H) {
+  const rows = m.emails
+    .map(email => {
+      const i = inviteLinks.get(email);
+      const who = D().members.find(x => x.email === email);
+      return `<div class="inv-row" style="padding:10px 0;border-bottom:1px solid var(--divider)">
+        <div class="row" style="gap:8px;margin-bottom:6px">${who ? av(who.id, 'sm', false) : ''}<b style="font-weight:500">${esc(who?.name || email)}</b><span class="faint" style="font-size:12px">${esc(email)}</span><span class="sp"></span>${
+          i ? (i.emailed ? '<span class="badge green">Emailed</span>' : '<span class="badge gray">Not emailed</span>') : ''
+        }</div>
+        ${
+          i
+            ? `<div class="row" style="gap:8px"><input class="input mono" readonly value="${esc(i.link)}" aria-label="Invite link for ${esc(email)}" data-a="selectAll" style="font-size:12px"><button class="btn btn-secondary" data-a="copyInvite" data-link="${esc(i.link)}">${ic('copy', 14)}Copy</button></div>`
+            : `<div class="faint row" style="gap:6px;font-size:12.5px">${ic('loader-circle', 13)}Creating link…</div>`
+        }</div>`;
+    })
+    .join('');
+  return `${H(m.emails.length > 1 ? 'Share invite links' : 'Share the invite link', 'Send each person their own link: by chat, message or in person.')}
+  <div class="modal-b">${rows}
+    <div class="alert info" style="margin-top:12px">${ic('shield-alert', 14)}<span>Each link is for <b>that person only</b>: it lets them set a password and join. It works once and expires in 14 days. If a link gets out, use <b>Copy invite link</b> on the member again; that makes a new link and cancels the old one.</span></div>
+  </div>
+  <div class="modal-f"><span class="sp"></span><button class="btn btn-primary" data-a="closeModal">Done</button></div>`;
 }

@@ -56,6 +56,8 @@ Each entry: the decision, why, and what it costs. Add new entries at the bottom.
 
 25. **Desktop app = installable PWA, not Electron.** A PWA installs from the browser in one click, updates with every deploy and adds no second codebase or code signing. The service worker never caches API responses, so permissions, sessions and private projects behave exactly as on the website.
 
+26. **Invite links can be copied by admins, so a link is never enough to take over an existing account.** For a brand-new person, the link lets them choose a password, as an emailed link would. For an existing account, the link only adds the membership once that account is signed in. Links are single-use, expire after 14 days, and a new link cancels the previous one.
+
 ## Known limitations
 
 - **Email** needs at least one provider added by a super admin (Platform → Email → Providers); until then, emails are only logged. Notification emails are not retried once a send has failed (the failure is visible in the delivery log).

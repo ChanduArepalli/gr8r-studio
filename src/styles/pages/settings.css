@@ -239,3 +239,36 @@
   background: var(--surface-3);
   color: var(--text-2);
 }
+/* drag to reorder (ui/sortable.js) */
+.wfrow[data-sort] {
+  transition: transform 0.15s ease;
+  background: var(--bg);
+}
+.wfrow.sorting {
+  transition: none;
+  position: relative;
+  z-index: 2;
+  box-shadow: var(--shadow-drag);
+  border-radius: 8px;
+}
+.drag-h {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 28px;
+  margin-left: -6px;
+  flex: none;
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+  border-radius: 4px;
+}
+.drag-h:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+body.is-sorting,
+body.is-sorting * {
+  cursor: grabbing !important;
+  user-select: none;
+}

@@ -2,6 +2,24 @@
 
 Newest first. Each entry records what changed, where, and why.
 
+## 2026-12-02 — Copy invite links; drag to reorder statuses, labels and Assigned by
+
+Requested: a way to copy an invite link and share it offline while email isn't set up, and drag and drop to reorder labels.
+
+**Invite links**
+
+- After **Invite**, a dialog lists one link per person with a **Copy** button and shows whether each invite was emailed.
+- On the Members page, invited people have a link icon, and the member menu has **Copy invite link** and **Resend invite email**. Both create a fresh link and cancel the previous one.
+- New `POST /api/members/:id/invite-link` (admins; `{ "send": true }` also emails it) returns `{ link, email, emailed, expiresInDays }`. Sync results and `POST /api/members` now say whether the email was delivered (`emailed`).
+- Links are kept in memory only, never saved in the browser.
+- The accept page for an invite now says "Join …" instead of "Reset password".
+
+**Security fix (accept-invite):** before this change, if the invited email already had an account, anyone holding the invite link could set a new password and sign in as that person. Now an existing account (password, verified email, SSO identity or another active workspace) must be signed in to accept. Otherwise the API answers `409 sign_in_required`, and the app keeps the invite and accepts it right after sign-in. New accounts still choose a password from the link; without one the API answers `400 password_required`. The token isn't used up by a refused attempt.
+
+**Reordering:** Settings → Statuses, Labels and Assigned by have a drag handle on each row (mouse, pen or touch). The up/down buttons stay for keyboard users.
+
+Tests: smoke 134 (invite links, old link cancelled, members can't create links, existing-account takeover blocked, password unchanged, accept after sign-in).
+
 ## 2026-12-02 — "Assigned by" and "Assigned date" on tasks
 
 Requested: two more task columns: Assigned by (with options set per workspace) and Assigned date.

@@ -32,7 +32,8 @@ export const POST = route(async (req: NextRequest) => {
     return { ...r, inviter: ctx.user.name, workspaceName: w.name, workspaceId: ctx.workspaceId };
   }, "admin");
   const link = out.inviteToken ? `${appUrl()}/#accept-invite?token=${out.inviteToken}` : null;
-  if (link)
-    await sendTemplate("invitations.member_invite", v.email, { inviterName: out.inviter, workspaceName: out.workspaceName, role: v.role, link }, { workspaceId: out.workspaceId });
-  return json({ id: out.id, inviteLink: link }, 201);
+  const sent = link
+    ? await sendTemplate("invitations.member_invite", v.email, { inviterName: out.inviter, workspaceName: out.workspaceName, role: v.role, link }, { workspaceId: out.workspaceId })
+    : null;
+  return json({ id: out.id, inviteLink: link, emailed: !!sent?.delivered }, 201);
 });

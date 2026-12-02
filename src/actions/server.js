@@ -7,7 +7,7 @@ import { render, go } from '../shell/render.js';
 import { toast } from '../ui/toast.js';
 import { A, enterApp, EMAIL_RE, startResend } from './actions.js';
 import { api, API_ENABLED, Auth, Workspaces, ApiError, setWorkspace, uploadFile, hashParam, ADMIN_URL } from '../core/api.js';
-import { boot, shutdown } from '../core/boot.js';
+import { boot, rememberInvite, shutdown } from '../core/boot.js';
 import { reload, flush } from '../core/sync.js';
 
 const local = {
@@ -385,8 +385,27 @@ export async function handleEmailLinks() {
     S.ui.resetToken = token;
     S.ui.auth = 'reset';
   } else if (route === 'accept-invite') {
-    S.ui.inviteToken = token;
-    S.ui.auth = 'reset';
+    // Try straight away: this works when the person is already signed in as the invited account.
+    try {
+      const r = await Auth.acceptInvite(token);
+      if (r.workspaces?.[0]) setWorkspace(r.workspaces[0]);
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => toast('You’ve joined the workspace'), 900);
+    } catch (err) {
+      if (err.code === 'password_required') {
+        // new account: choose a password (the existing set-password form)
+        S.ui.inviteToken = token;
+        S.ui.auth = 'reset';
+      } else if (err.code === 'sign_in_required') {
+        // existing account: sign in first; boot() accepts the invite right after
+        rememberInvite(token);
+        history.replaceState(null, '', location.pathname + '#login');
+        setTimeout(() => toast(err.message, { kind: 'info', ms: 9000 }), 600);
+      } else {
+        history.replaceState(null, '', location.pathname + '#login');
+        setTimeout(() => toast(err.message, { kind: 'err' }), 600);
+      }
+    }
   }
 }
 

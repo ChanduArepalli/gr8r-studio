@@ -328,7 +328,17 @@ async function main() {
   const email = `new-${uniq}@example.com`;
   expectStatus(await member.post("/api/members", { email }), 403, "members cannot invite");
   r = await admin.post("/api/members", { email, role: "Member" });
-  ok(r.status === 201 && r.data.inviteLink.includes("token="), "admin invites by email", r.data);
+  ok(r.status === 201 && r.data.inviteLink.includes("token=") && typeof r.data.emailed === "boolean", "admin invites by email (response says whether it was emailed)", r.data);
+  const invitedId = r.data.id;
+  const firstToken = r.data.inviteLink.split("token=")[1];
+  expectStatus(await member.post(`/api/members/${invitedId}/invite-link`, {}), 403, "members can't create invite links");
+  r = await admin.post(`/api/members/${invitedId}/invite-link`, {});
+  ok(r.status === 200 && r.data.link.includes("#accept-invite?token=") && r.data.expiresInDays === 14 && r.data.emailed === false, "admins copy a fresh invite link", r.data);
+  expectStatus(await new Client("old-link").post("/api/auth/accept-invite", { token: firstToken, password: "brand-new-pass-9" }), 400, "a new link cancels the previous one");
+  r = await admin.post(`/api/members/${invitedId}/invite-link`, { send: true });
+  ok(r.status === 200 && typeof r.data.emailed === "boolean", "resend invite returns a link and the email result", r.data);
+  expectStatus(await admin.post(`/api/members/m3/invite-link`, {}), 400, "no invite link for someone who already joined");
+  r = { status: 200, data: { inviteLink: r.data.link } };
   const token = new URL(r.data.inviteLink.replace("#", "")).searchParams.get("token") ?? r.data.inviteLink.split("token=")[1];
   const invited = new Client("invitee");
   r = await invited.post("/api/auth/accept-invite", { token, password: "brand-new-pass-9", name: "New Person" });
@@ -342,6 +352,16 @@ async function main() {
   r = await fresh.post("/api/auth/register", { name: "Fresh User", email: `fresh-${uniq}@example.com`, password: "a-strong-pass-1" });
   expectStatus(r, 201, "register");
   expectStatus(await fresh.get("/api/state"), 409, "no workspace yet → 409 no_workspace");
+  // invite links for an existing account: the link alone can't take over the account
+  const acct = new Client("existing account");
+  expectStatus(await acct.post("/api/auth/register", { name: "Existing Person", email: `acct-${uniq}@example.com`, password: "a-strong-pass-1" }), 201, "another account registers");
+  r = await admin.post("/api/members", { email: `acct-${uniq}@example.com`, role: "Guest" });
+  const freshToken = r.data.inviteLink.split("token=")[1];
+  r = await new Client("link-holder").post("/api/auth/accept-invite", { token: freshToken, password: "attacker-pass-99" });
+  ok(r.status === 409 && r.data?.error?.code === "sign_in_required", "existing account: link without signing in is refused (no password change)", r);
+  expectStatus(await new Client("acct-again").post("/api/auth/login", { email: `acct-${uniq}@example.com`, password: "a-strong-pass-1" }), 200, "the account's password is unchanged");
+  r = await acct.post("/api/auth/accept-invite", { token: freshToken });
+  ok(r.status === 200 && r.data.workspaces.includes("w1"), "signed in as that account, the invite is accepted", r);
   r = await fresh.post("/api/workspaces", { name: "Fresh Co", url: `fresh-${uniq}` });
   expectStatus(r, 201, "create workspace");
   fresh.ws = r.data.id;

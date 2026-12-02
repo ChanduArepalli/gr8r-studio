@@ -35,8 +35,8 @@ export function assignersSection(H) {
     ? list
         .map((a, i) => {
           const n = uses(a.id);
-          return `<div class="wfrow">
-      <div class="wf-main"><span class="ab-ic" aria-hidden="true">${ic('briefcase', 12)}</span>${
+          return `<div class="wfrow" data-sort="assigner" data-sort-id="${a.id}">
+      <div class="wf-main">${admin ? `<span class="drag-h" data-drag-h title="Drag to reorder" aria-hidden="true">${ic('grip-vertical', 14)}</span>` : ''}<span class="ab-ic" aria-hidden="true">${ic('briefcase', 12)}</span>${
         admin
           ? `<input class="input" style="width:220px;flex:none;height:30px" value="${esc(a.name)}" maxlength="60" data-blur="abRename" data-key-enter="blur" data-id="${a.id}" aria-label="Name">`
           : `<span style="width:220px">${esc(a.name)}</span>`

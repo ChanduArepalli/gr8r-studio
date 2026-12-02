@@ -1,4 +1,5 @@
 /* ---------- MEMBERS / PROFILE / TEAMS ---------- */
+import { canManageWorkflow } from '../features/workflow.js';
 import { ago, esc, minsAgo } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { isDone, ROLES } from '../core/constants.js';
@@ -43,7 +44,7 @@ export function pageMembers() {
       <td style="text-align:left">${isAdmin && m.role !== 'Owner' ? `<button class="pillbtn bordered" data-a="pop" data-pop="role" data-id="${m.id}">${m.role}${ic('chevron-down', 12)}</button>` : `<span class="pillbtn">${m.role === 'Owner' ? ic('crown', 13) : ''}${m.role}</span>`}</td>
       <td style="text-align:left"><span class="row">${ic(TM[m.team].icon, 13)}${TM[m.team].name}</span></td><td class="num">${ap}</td><td class="num">${ot}</td>
       <td style="text-align:left" class="muted">${m.last == null ? '—' : m.last < 5 ? '<span style="color:var(--green)">Online</span>' : ago(minsAgo(m.last))}</td>
-      <td style="text-align:left">${m.status === 'invited' ? '<span class="badge amber"><span class="dot"></span>Invited</span>' : m.status === 'deactivated' ? '<span class="badge gray">Deactivated</span>' : '<span class="badge green"><span class="dot"></span>Active</span>'}</td>
+      <td style="text-align:left">${m.status === 'invited' ? `<span class="row" style="gap:4px;display:inline-flex"><span class="badge amber"><span class="dot"></span>Invited</span>${canManageWorkflow() ? `<button class="ibtn ibtn-xs" data-a="inviteLinkFor" data-id="${m.id}" data-tip="Copy invite link" aria-label="Copy invite link for ${esc(m.name)}">${ic('link', 13)}</button>` : ''}</span>` : m.status === 'deactivated' ? '<span class="badge gray">Deactivated</span>' : '<span class="badge green"><span class="dot"></span>Active</span>'}</td>
       <td><button class="ibtn ibtn-sm" data-a="ctxBtn" data-ctx="member" data-id="${m.id}" aria-label="Member options">${ic('ellipsis', 14)}</button></td></tr>`;
       })
       .join('')}

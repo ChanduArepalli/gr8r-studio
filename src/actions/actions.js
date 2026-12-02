@@ -1562,6 +1562,7 @@ A.submitInvite = () => {
     render();
     return;
   }
+  const fresh = list.filter(e => !D().members.some(m => m.email === e));
   loadingBtn('inv-submit', 600, () => {
     if (
       !mutate(() =>
@@ -1586,17 +1587,13 @@ A.submitInvite = () => {
       )
     )
       return;
-    S.ui.modals.pop();
     S.ui.errors = {};
+    S.ui.inviteDraft = '';
+    if (A.afterInvite?.(fresh)) return; // with the server: show the links to copy
+    S.ui.modals.pop();
     render();
     toast(`${list.length} invitation${list.length > 1 ? 's' : ''} sent`);
   });
-};
-A.copyInviteLink = () => copy(`${location.origin}/join/${D().ws.url}-7f3k2`, 'Invite link copied');
-A.resendInvite = el => {
-  S.ui.pop = null;
-  render();
-  toast(`Invite resent to ${mem(el.dataset.id).email}`);
 };
 A.viewProfile = el => go('member', { id: el.dataset.id });
 A.assignToMember = el => {

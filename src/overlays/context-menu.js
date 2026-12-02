@@ -65,7 +65,7 @@ export function ctxMenu(p) {
       I('copyEmail', 'mail', 'Copy email') +
       (canRm
         ? I('ctxRole', 'shield', 'Change role…') +
-          (m.status === 'invited' ? I('resendInvite', 'send', 'Resend invite') : '') +
+          (m.status === 'invited' ? I('inviteLinkFor', 'link', 'Copy invite link') + I('resendInvite', 'send', 'Resend invite email') : '') +
           sep +
           I('removeMember', 'user-minus', 'Remove from workspace', 'danger')
         : '')

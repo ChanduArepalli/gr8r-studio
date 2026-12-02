@@ -29,8 +29,8 @@ export function statusesSection(H) {
   const admin = canManageWorkflow();
   const rows = STATUSES.map((s, i) => {
     const n = uses('status', s.id);
-    return `<div class="wfrow">
-      <div class="wf-main">${stIcon(s.id, 16)}${
+    return `<div class="wfrow" data-sort="status" data-sort-id="${s.id}">
+      <div class="wf-main">${admin ? `<span class="drag-h" data-drag-h title="Drag to reorder" aria-hidden="true">${ic('grip-vertical', 14)}</span>` : ''}${stIcon(s.id, 16)}${
         admin
           ? `<input class="input" style="width:150px;flex:none;height:30px" value="${esc(s.name)}" maxlength="40" data-blur="wfRename" data-key-enter="blur" data-kind="status" data-id="${s.id}" aria-label="Status name">`
           : `<b style="font-weight:500">${esc(s.name)}</b>`
@@ -67,8 +67,8 @@ export function labelsSection(H) {
   const rows = LABELS.length
     ? LABELS.map((l, i) => {
         const n = uses('label', l.id);
-        return `<div class="wfrow">
-      <div class="wf-main"><span class="pdot" style="--c:${l.c}" aria-hidden="true"></span>${
+        return `<div class="wfrow" data-sort="label" data-sort-id="${l.id}">
+      <div class="wf-main">${admin ? `<span class="drag-h" data-drag-h title="Drag to reorder" aria-hidden="true">${ic('grip-vertical', 14)}</span>` : ''}<span class="pdot" style="--c:${l.c}" aria-hidden="true"></span>${
         admin
           ? `<input class="input" style="width:150px;flex:none;height:30px" value="${esc(l.name)}" maxlength="40" data-blur="wfRename" data-key-enter="blur" data-kind="label" data-id="${l.id}" aria-label="Label name">`
           : ''

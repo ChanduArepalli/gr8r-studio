@@ -121,7 +121,7 @@ export async function flush() {
         S.ui.syncError = null;
         ui.toast('Back online — changes saved', { kind: 'ok' });
       }
-      (res.invites || []).forEach(i => ui.toast(`Invitation sent to ${i.email}`));
+      if (res.invites?.length) ui.invites ? ui.invites(res.invites) : res.invites.forEach(i => ui.toast(`Invitation sent to ${i.email}`));
       if (res.rejected?.length) {
         const r = res.rejected[0];
         ui.toast(r.code === 'forbidden' || r.code === 'not_found' ? r.message : `Couldn't save: ${r.message}`, { kind: 'err' });
